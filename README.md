@@ -1,47 +1,74 @@
 # Nearhand
 
-Simple remote access for Windows. No login, no account, no server of your own.
+*[Leia em português](README.pt-BR.md)*
 
-Each PC has a 12-character access code. Type it once on the other PC and the computer is saved. The first time, the PC being accessed also shows a one-time password that must be typed on the new PC. After that it is one click. The interface is in Brazilian Portuguese.
+Simple remote access for Windows. See the screen of another PC and use its mouse and keyboard, with no login, no account and no server of your own. The two PCs talk directly to each other.
+
+![A remote session](docs/session.png)
 
 ## Features
 
-- Screen viewing with mouse and keyboard control
-- New PCs need approval with a one-time password; approved PCs can be removed at any time
-- Saved computers, with codes encrypted by Windows
-- Text clipboard and file transfer in both directions
-- Monitor switching and full screen
-- Automatic reconnection
-- Dark by default, with a light mode option
-- A side panel on the PC being accessed, showing who is connected, with a button to end the session. It collapses to a small tab but never disappears
-- Minimizes to the tray
+### Remote control
+- **Screen, mouse and keyboard**, with monitor switching, full screen and a quality that adapts to the network and to a slow PC.
+- **Shortcuts that Windows normally keeps**, such as Alt+Tab, Win and Print Screen, from the *Keys* menu.
+- **Files** in both directions, and **copied text** shared between the PCs (it can be turned off).
+- **Fast clicks and keys**: each one travels by two paths, so a lost packet does not hold it back.
+- **Reconnects by itself** when the connection drops.
 
-## Use
+### Security
+- **New PCs need approval**: a one-time password appears on the PC being accessed. Nothing is shown before that.
+- **Phone code** (optional): every connection asks for 6 digits from an authenticator app, such as Google Authenticator, with backup codes in case you lose the phone.
+- **Always visible**: a side panel shows who is connected and since when. It collapses to a small red tab, but never disappears.
+- **Access history**, including attempts that were turned away.
+- **Ends forgotten sessions** after a time without use.
 
-Download from Releases:
+| Approving a new PC | Being controlled |
+| --- | --- |
+| ![One-time password](docs/approve.png) | ![Side panel](docs/panel.png) |
 
-- `Nearhand-Setup-<version>.exe`: installs for the current user. Best for the PC you want to reach.
+### App
+- Saved computers: type the code once, then it is one click.
+- English, Portuguese, Spanish, Chinese and Russian, following Windows or your choice.
+- Dark by default, with a light mode.
+- Minimizes to the tray, and can start with Windows.
+
+| Your computers | Phone code |
+| --- | --- |
+| ![Home](docs/home.png) | ![Phone code setup](docs/phone-code.png) |
+
+## Install
+
+Download from the latest release:
+
+- `Nearhand-Setup-<version>.exe`: installer. Choose the language and the folder. Best for the PC you want to reach.
 - `Nearhand-Portable-<version>.exe`: runs without installing. Best for the PC you connect from.
 
 The files are not code-signed, so Windows may show an "unknown app" warning.
 
-The access code works like a password. On its own it is not enough: a PC that was never approved also needs the one-time password, valid for 2 minutes and 3 tries. Nothing is shown before approval. Anyone using an already approved PC can connect with one click, so lock it when you leave. "Trocar código" replaces it and cuts off everyone who had the old one.
+Then, on the PC you want to reach, copy the 12-character access code. On the other PC, type it under *Access another computer*.
 
 ## How it works
 
-The two PCs find each other through public Nostr relays. Messages are encrypted with a key derived from the access code (PBKDF2, AES-256-GCM), so relays only see random bytes. Screen, input and files then travel directly between the PCs over WebRTC, which is encrypted end to end.
+1. Both PCs derive a secret address and a key from the access code (PBKDF2, 600,000 rounds). The code itself is never sent.
+2. They exchange encrypted messages (AES-256-GCM) at that address through public Nostr relays. A relay sees IP addresses, times and random bytes, not the code or the content.
+3. A direct WebRTC connection opens between the PCs, encrypted end to end. Screen, input and files go through it, not through the relays.
+4. The PC being accessed checks the other one's own key (Ed25519), tied to that connection, and asks for the one-time password or the phone code when needed.
+
+Codes and keys are stored encrypted by Windows. The history and the performance log stay on the PC, have a size limit, and never contain the screen, keys, copied text, passwords or codes.
 
 ## Limits
 
-- Networks that block direct connections need a TURN server, set in "Ajustes de rede".
+- Networks that block direct connections need a TURN server, set under *Settings > Network*.
 - The Windows lock screen and administrator (UAC) prompts cannot be controlled. Keep the remote PC on and unlocked.
+- Anyone using an approved PC can connect with one click unless the phone code is on. Lock that PC when you leave.
+- The code has not been reviewed by a security specialist.
 - Windows x64 only.
 
 ## Build
 
 Requires Node.js 24 or similar.
 
-```
+```powershell
 npm install
 node node_modules/electron/install.js
 npm start
@@ -49,8 +76,30 @@ npm test
 npm run dist
 ```
 
-`npm test` runs two isolated copies off-screen and connects them. It simulates mouse, keyboard and clipboard, so your PC is not disturbed. Installers are written to `out/`.
+`npm test` opens isolated copies off-screen and connects them for real. Mouse, keyboard and clipboard are simulated, so your PC is not disturbed. `npm run shots` takes the images on this page. Installers are written to `out/`.
+
+| Path | What's there |
+| --- | --- |
+| `src/main.js` | Windows, tray, saved data and everything the pages may ask for |
+| `src/host.js`, `src/viewer.js` | The PC being accessed, and the PC that accesses |
+| `src/signal.js` | How the two PCs find each other |
+| `src/trust.js` | Who may enter: device keys, one-time password, phone code |
+| `src/order.js` | Clicks and keys by two paths, applied once and in order |
+| `src/input-process.js`, `src/input.js` | Mouse and keyboard through `SendInput`, in their own process |
+| `src/i18n.js` | All the text, in five languages |
+
+## Adapting it
+
+- **Another language**: add a column in `src/i18n.js` and the matching entry in `installerLanguages`. `node test/i18n.js` lists anything missing.
+- **Your own relays or STUN servers**: the lists are at the top of `src/main.js`.
+- Keep the **approval checks in the main process**: `hosting` refuses any session that `trust.js` did not authorize.
+- Keep **input in its own process**. When someone clicks a title bar, Windows holds the app's main process until the button is released, and the release would never arrive.
+- Keep the **side panel visible**. Whoever is at the PC should always know that someone is connected.
+
+## License
+
+[MIT](LICENSE) © AjKaBaL
 
 ## Credits
 
-A personal project by AjKaBaL, shared to help anyone with a similar idea.
+A personal project by AjKaBaL, shared to help anyone who had a similar idea.

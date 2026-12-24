@@ -1,44 +1,93 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob: mediastream:; connect-src ws: wss:"><title>Nearhand</title><link rel="stylesheet" href="style.css"></head>
 <body class="home">
 <section id="mine">
-  <h1>Este computador</h1>
-  <p id="status" data-s="connecting" role="status">Preparando a conexão</p>
-  <p class="label">Código de acesso</p>
+  <h1 data-t>Este computador</h1>
+  <p id="status" data-s="connecting" role="status"></p>
+  <p class="label" data-t>Código de acesso</p>
   <output id="code"></output>
-  <div class="row"><button id="copy">Copiar</button><button id="renew" class="quiet">Trocar código</button></div>
-  <p class="hint">Quem tiver este código controla o PC. Trocar o código corta o acesso de todos.</p>
+  <div class="row"><button id="copy" data-t>Copiar</button><button id="renew" class="quiet" data-t>Trocar código</button></div>
+  <p class="hint" data-t>Um PC novo precisa deste código e da sua aprovação. Trocar o código corta o acesso de todos.</p>
   <div class="options">
-    <label><input type="checkbox" id="enabled"> Permitir acesso a este PC</label>
-    <label><input type="checkbox" id="always"> Iniciar com o Windows e não deixar dormir</label>
-    <label><input type="checkbox" id="ask"> Perguntar antes de cada acesso</label>
+    <label><input type="checkbox" id="enabled"> <span data-t>Permitir acesso a este PC</span></label>
+    <label><input type="checkbox" id="always"> <span data-t>Iniciar com o Windows e não deixar dormir</span></label>
+    <label><input type="checkbox" id="light"> <span data-t>Modo claro</span></label>
   </div>
-  <details id="trusted"><summary id="t-count">PCs aprovados</summary>
-    <ul id="t-list"></ul>
-    <p class="hint">Só estes entram com o código. Um PC novo precisa da senha que aparece aqui na hora.</p>
-  </details>
-  <div class="options look">
-    <label><input type="checkbox" id="light"> Modo claro</label>
-    <span id="version" class="hint"></span>
-  </div>
+  <footer><span id="version"></span><span>AjKaBaL</span></footer>
 </section>
 <main>
-  <h1>Acessar outro computador</h1>
-  <form id="form">
-    <label for="target" class="label">Código do outro PC</label>
-    <div class="row"><input id="target" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"><button class="primary">Conectar</button></div>
-    <label class="check"><input type="checkbox" id="save" checked> Salvar este computador</label>
-    <p id="error" role="alert"></p>
-  </form>
-  <h2>Meus computadores</h2>
-  <ul id="list"></ul>
-  <p id="empty" class="hint">Conecte uma vez com o código e o computador aparece aqui. Depois é só clicar no nome.</p>
-  <details id="net"><summary>Ajustes de rede</summary>
-    <form id="net-form">
-      <p class="hint">Deixe vazio. Só é preciso se a rede bloquear a conexão direta e você tiver um servidor TURN.</p>
-      <input id="t-url" placeholder="turns:servidor:443?transport=tcp" aria-label="Endereço TURN">
-      <div class="row"><input id="t-user" placeholder="Usuário" aria-label="Usuário TURN"><input id="t-pass" type="password" placeholder="Senha" aria-label="Senha TURN"></div>
-      <div class="row"><button>Salvar</button><span id="t-msg" class="hint" role="status"></span></div>
+  <nav role="tablist">
+    <button role="tab" id="tab-connect" aria-controls="connect" aria-selected="true" data-t>Acessar</button>
+    <button role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" data-t>Configurações</button>
+  </nav>
+  <div id="connect" role="tabpanel" aria-labelledby="tab-connect">
+    <h1 data-t>Acessar outro computador</h1>
+    <form id="form">
+      <label for="target" class="label" data-t>Código do outro PC</label>
+      <div class="row"><input id="target" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"><button class="primary" data-t>Conectar</button></div>
+      <label class="check"><input type="checkbox" id="save" checked> <span data-t>Salvar este computador</span></label>
+      <p id="error" role="alert"></p>
     </form>
-  </details>
+    <h2 data-t>Meus computadores</h2>
+    <ul id="list"></ul>
+    <p id="empty" class="hint" data-t>Conecte uma vez com o código e o computador aparece aqui. Depois é só clicar no nome.</p>
+  </div>
+  <div id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <section>
+      <h2 data-t>Geral</h2>
+      <div class="field"><label for="lang" data-t>Idioma</label>
+        <select id="lang"><option value="auto" data-t>Automático (idioma do Windows)</option><option value="en">English</option><option value="pt">Português</option><option value="es">Español</option><option value="zh">中文</option><option value="ru">Русский</option></select></div>
+      <label><input type="checkbox" id="clip"> <span data-t>Passar textos copiados de um PC para o outro</span></label>
+      <label><input type="checkbox" id="thanks"> <span data-t>Mostrar o agradecimento ao terminar uma sessão</span></label>
+    </section>
+    <section>
+      <h2 data-t>Segurança</h2>
+      <div id="phone-off-view">
+        <p class="hint" data-t>Com o código do celular, toda conexão a este PC pede 6 números de um app autenticador, como o Google Authenticator. Eles mudam a cada 30 segundos.</p>
+        <button id="phone-start" data-t>Ligar código do celular</button>
+      </div>
+      <div id="phone-setup" hidden>
+        <canvas id="qr" width="148" height="148"></canvas>
+        <form id="phone-form">
+          <p data-t>Leia esta imagem com o app autenticador do celular. Depois digite os 6 números que ele mostrar.</p>
+          <p class="hint"><span data-t>Se não der para ler, digite esta chave no app:</span> <code id="phone-key"></code></p>
+          <div class="row"><input id="phone-in" inputmode="numeric" maxlength="7" autocomplete="off" placeholder="000 000" aria-label="Código do celular" data-ta="aria-label"><button class="primary" data-t>Ligar</button><button type="button" id="phone-cancel" class="quiet" data-t>Cancelar</button></div>
+          <p id="phone-error" class="bad" role="alert"></p>
+        </form>
+      </div>
+      <div id="phone-codes" hidden>
+        <p data-t>Ligado. Guarde estes códigos de reserva fora deste PC: cada um vale uma vez, se você perder o celular. Eles não aparecem de novo.</p>
+        <ul id="spare"></ul>
+        <div class="row"><button id="spare-copy" data-t>Copiar códigos</button><button id="spare-done" class="primary" data-t>Já guardei</button></div>
+      </div>
+      <div id="phone-on-view" hidden>
+        <p><strong data-t>Código do celular ligado</strong></p>
+        <p class="hint" id="phone-left"></p>
+        <button id="phone-stop" data-t>Desligar código do celular</button>
+        <p id="phone-msg" class="bad" role="alert"></p>
+      </div>
+      <label><input type="checkbox" id="ask"> <span data-t>Perguntar neste PC antes de cada acesso</span></label>
+      <div class="field"><label for="idle" data-t>Encerrar sessão sem uso depois de</label>
+        <select id="idle"><option value="15" data-t>15 minutos</option><option value="30" data-t>30 minutos</option><option value="60" data-t>1 hora</option><option value="120" data-t>2 horas</option><option value="0" data-t>Nunca</option></select></div>
+    </section>
+    <section>
+      <h2 id="t-count"></h2>
+      <ul id="t-list" class="lines"></ul>
+      <p class="hint" data-t>Só estes entram com o código. Um PC novo precisa da senha que aparece aqui na hora ou do código do celular.</p>
+    </section>
+    <section>
+      <h2 data-t>Histórico de acessos</h2>
+      <ul id="h-list" class="lines"></ul>
+      <p id="h-empty" class="hint" data-t>Ninguém acessou este PC ainda.</p>
+    </section>
+    <section>
+      <h2 data-t>Rede</h2>
+      <form id="net-form">
+        <p class="hint" data-t>Deixe vazio. Só é preciso se a rede bloquear a conexão direta e você tiver um servidor TURN.</p>
+        <input id="t-url" placeholder="turns:servidor:443?transport=tcp" aria-label="Endereço TURN" data-ta="placeholder aria-label">
+        <div class="row"><input id="t-user" placeholder="Usuário" aria-label="Usuário TURN" data-ta="placeholder aria-label"><input id="t-pass" type="password" placeholder="Senha" aria-label="Senha TURN" data-ta="placeholder aria-label"></div>
+        <div class="row"><button data-t>Salvar</button><span id="t-msg" class="hint" role="status"></span></div>
+      </form>
+    </section>
+  </div>
 </main>
 <script src="bundle/home.js"></script></body></html>

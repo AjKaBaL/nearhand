@@ -1,9 +1,9 @@
-const { on, send } = window.nearhand;
+const { on, send, tr } = window.nearhand;
 const $ = (id) => document.getElementById(id);
 function show(open) { $('panel').hidden = !open; $('tab').hidden = open; }
 on('banner', ({ name, since, open }) => {
   $('who').textContent = name;
-  $('since').textContent = `Conectado desde ${since}`;
+  $('since').textContent = tr('Conectado desde {0}', since);
   show(open);
 });
 on('panel', show);

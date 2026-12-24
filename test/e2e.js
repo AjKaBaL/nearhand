@@ -2,68 +2,14 @@
 // Mouse, teclado e clipboard são simulados: o PC de quem roda o teste não é tocado.
 //   node test/e2e.js            usa um relay local
 //   node test/e2e.js --internet usa os relays públicos
-const { _electron } = require('playwright-core');
-const { WebSocketServer } = require('ws');
 const assert = require('node:assert');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { tmp, launch, until, ok, start, openViewer, pinOf, typePin, wrongOf, run } = require('./lib');
 
-const internet = process.argv.includes('--internet');
-const packaged = process.argv.slice(2).find((a) => a.endsWith('.exe'));
-const root = path.join(__dirname, '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nearhand-'));
-const apps = [];
-
-function relay() {
-  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
-  const subs = new Map();
-  wss.on('connection', (ws) => {
-    ws.on('message', (d) => {
-      const m = JSON.parse(d);
-      if (m[0] === 'REQ') { subs.set(ws, { id: m[1], topics: m[2]['#x'] }); ws.send(JSON.stringify(['EOSE', m[1]])); }
-      if (m[0] === 'EVENT') {
-        const raw = Buffer.from(m[1].content, 'base64').toString('latin1');
-        assert(!/"sdp"|candidate:|"offer"|"answer"|"sid"/.test(raw + m[1].content), 'conteúdo legível no relay');
-        for (const [c, s] of subs) if (s.topics.includes(m[1].tags[0][1])) c.send(JSON.stringify(['EVENT', s.id, m[1]]));
-      }
-    });
-    ws.on('close', () => subs.delete(ws));
-  });
-  return wss;
-}
-
-async function launch(name, env = {}) {
-  const dir = path.join(tmp, name);
-  fs.mkdirSync(dir, { recursive: true });
-  const app = await _electron.launch({
-    colorScheme: null, // sem isto o Playwright força o modo claro
-    ...(packaged ? { executablePath: path.resolve(packaged), args: [] } : { executablePath: require('electron'), args: [root] }),
-    env: { ...process.env, NEARHAND_TEST_DIR: dir, ...env },
-  });
-  apps.push(app);
-  const page = await app.firstWindow();
-  page.on('console', (m) => { if (m.type() === 'error') console.log(`  [${name}]`, m.text()); });
-  page.on('pageerror', (e) => console.log(`  [${name}]`, e.message));
-  await page.waitForSelector('#status[data-s=ready]', { timeout: 30000 });
-  return { app, page, dir };
-}
-async function until(fn, what, ms = 20000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await fn().catch(() => null);
-    if (v) return v;
-    if (Date.now() > end) throw new Error('não aconteceu: ' + what);
-    await new Promise((r) => setTimeout(r, 150));
-  }
-}
-const ok = (t) => console.log('ok  ' + t);
-
-(async () => {
-  const wss = internet ? null : relay();
-  if (wss) await new Promise((r) => wss.once('listening', r));
-  const env = internet ? {} : { NEARHAND_RELAYS: `ws://127.0.0.1:${wss.address().port}` };
+run(async () => {
+  const env = await start();
   const big = path.join(tmp, 'foto grande.bin');
   fs.writeFileSync(big, crypto.randomBytes(9 * 1024 * 1024 + 123));
   const a = await launch('casa', { ...env, NEARHAND_TEST_FILE: big });
@@ -99,15 +45,6 @@ const ok = (t) => console.log('ok  ' + t);
   assert.match(await b.page.textContent('#error'), /12 letras/);
   ok('código incompleto é recusado com explicação');
 
-  const pinOf = async (x) => {
-    const p = await until(async () => x.app.windows().find((w) => w.url().endsWith('pin.html')), 'senha na tela de casa');
-    return until(async () => { const t = (await p.textContent('#pin')).replace(/\D/g, ''); return t.length === 6 && t; }, 'senha gerada');
-  };
-  const typePin = async (page, pin) => {
-    await page.waitForSelector('#pin:not([hidden])', { timeout: 20000 });
-    await page.fill('#pin-in', pin); await page.click('#pin button');
-  };
-  const wrongOf = (pin) => String((Number(pin) + 1) % 1000000).padStart(6, '0');
   const t0 = Date.now();
   let [v] = await Promise.all([b.app.waitForEvent('window'), (async () => {
     await b.page.fill('#target', code.toLowerCase()); await b.page.click('#form .primary');
@@ -132,7 +69,9 @@ const ok = (t) => console.log('ok  ' + t);
     const e = document.getElementById('video');
     return e.videoWidth && e.currentTime > 0 ? [e.videoWidth, e.videoHeight] : null;
   }), 'imagem da tela');
-  ok(`tela chegando em ${size.join('x')}`);
+  const scale = /escala=(\S+)/.exec(await until(async () => fs.readFileSync(path.join(a.dir, 'desempenho.log'), 'utf8').split('\n').find((l) => /escala=/.test(l)), 'escala da imagem'))[1];
+  assert(Number(scale) <= 2, 'imagem reduzida demais: ' + scale);
+  ok(`tela chegando em ${size.join('x')}, escala ${scale}`);
   if (process.env.SHOTS) {
     await a.page.screenshot({ path: path.join(process.env.SHOTS, 'casa.png') });
     await b.page.screenshot({ path: path.join(process.env.SHOTS, 'trabalho.png') });
@@ -205,7 +144,7 @@ const ok = (t) => console.log('ok  ' + t);
     });
   }
   await v.selectOption('#quality', 'auto');
-  const diag = await until(async () => fs.readFileSync(path.join(a.dir, 'desempenho.log'), 'utf8').split('\n').find((l) => /ctl=\d/.test(l)), 'registro');
+  const diag = await until(async () => fs.readFileSync(path.join(a.dir, 'desempenho.log'), 'utf8').split('\n').find((l) => /ctl=.*rapidos=/.test(l)), 'registro');
   ok('qualidade muda e o desempenho fica registrado: ' + diag);
 
   await b.app.evaluate(() => { global.__nearhand.fake.text = 'copiado no trabalho ção'; });
@@ -240,9 +179,9 @@ const ok = (t) => console.log('ok  ' + t);
   assert(log.some((x) => x.key?.[0] === 'ShiftLeft' && !x.key[1]), 'Shift ficou preso');
   ok('queda: reconecta sozinho e não deixa tecla presa');
 
-  await v.close().catch(() => {});
+  await v.click('#close').catch(() => {});
   await a.page.waitForSelector('#status[data-s=ready]');
-  [v] = await Promise.all([b.app.waitForEvent('window'), b.page.click('.machine')]);
+  v = await openViewer(b, () => b.page.click('.machine'));
   await v.waitForSelector('#overlay', { state: 'hidden', timeout: 20000 });
   ok('um clique no computador salvo conecta, sem pedir a senha de novo');
 
@@ -262,14 +201,17 @@ const ok = (t) => console.log('ok  ' + t);
   const restarts = () => (fs.readFileSync(path.join(a.dir, 'desempenho.log'), 'utf8').match(/imagem presa|captura reiniciada/g) || []).length;
   const before = restarts();
   const x = await enter();
-  const pin2 = await pinOf(a);
+  const pin2 = await pinOf(a).catch(async (e) => {
+    console.log('  estranho viu:', await x.textContent('#o-title'), '|', await x.textContent('#o-detail'));
+    throw e;
+  });
   for (let i = 0; i < 3; i++) {
     await typePin(x, wrongOf(pin2));
     if (i < 2) await until(async () => /tente de novo/.test(await x.textContent('#o-title')), 'nova tentativa');
   }
   await until(async () => (await x.textContent('#o-title')) === 'Senha errada', 'estranho barrado');
   await x.click('#retry');
-  await until(async () => /bloqueados/.test(await x.textContent('#o-title')), 'estranho bloqueado');
+  await until(async () => /bloqueado/.test(await x.textContent('#o-title')), 'estranho bloqueado');
   // Ao fechar, o navegador deixa um quadro vazio de 2x2; a tela de casa não pode ter chegado nem sido capturada.
   assert(await x.evaluate(() => document.getElementById('video').videoWidth) <= 2, 'estranho viu a tela');
   // Quem já está conectado pode ter a captura refeita (fica no registro); qualquer outra seria do estranho.
@@ -302,7 +244,7 @@ const ok = (t) => console.log('ok  ' + t);
 
   await a.page.evaluate(async () => window.nearhand.call('remove-trusted', (await window.nearhand.call('state')).trusted[0].id));
   await v.click('#retry');
-  await until(async () => /bloqueados|ainda não foi aprovado/.test(await v.textContent('#o-title')), 'PC removido volta a ser novo');
+  await until(async () => /bloqueado|ainda não foi aprovado/.test(await v.textContent('#o-title')), 'PC removido volta a ser novo');
   ok('PC removido da lista perde o acesso');
 
   await a.page.click('#renew'); await a.page.click('#renew');
@@ -312,10 +254,4 @@ const ok = (t) => console.log('ok  ' + t);
   await v.click('#retry');
   await until(async () => (await v.textContent('#o-title')) === 'Computador não encontrado', 'código antigo recusado', 40000);
   ok('trocar o código corta o acesso antigo');
-  console.log('\nTudo passou.');
-})().catch((e) => { console.error('\nFALHOU:', e); process.exitCode = 1; }).finally(async () => {
-  for (const a of apps) await a.evaluate(({ app }) => app.exit(0)).catch(() => {});
-  await new Promise((r) => setTimeout(r, 800));
-  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log('sobrou ' + tmp); }
-  process.exit();
 });

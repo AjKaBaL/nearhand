@@ -1,8 +1,9 @@
 // Lado que acessa: mostra a tela do outro PC e envia mouse, teclado, texto copiado e arquivos.
 import { Signal, accessText, deriveKeys, gathered, fitsMessage } from './signal.js';
 import { FileLink } from './files.js';
+import { FastSender } from './order.js';
 
-const { call, on } = window.nearhand;
+const { call, on, send, tr } = window.nearhand;
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const store = {
@@ -14,24 +15,27 @@ let info; let keys; let cur = null; let ended = false; let wantFiles = 0; let ev
 
 function overlay(title, detail = '', button = null) {
   $('overlay').hidden = !title;
-  $('o-title').textContent = title || '';
-  $('o-detail').textContent = detail;
+  $('o-title').textContent = tr(title || '');
+  $('o-detail').textContent = tr(detail);
   $('retry').hidden = !button;
   $('pin').hidden = true;
-  if (button) $('retry').textContent = button;
+  if (button) $('retry').textContent = tr(button);
 }
 let toastTimer;
-function toast(text) {
-  $('toast').textContent = text;
+function toast(text, ms = 5000) {
+  $('toast').textContent = tr(text);
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, ms);
 }
+/** Clique, tecla, rolagem ou texto: vai em ordem e, se o outro PC entende, também em cópias rápidas. */
+function command(m) { if (cur?.fast) cur.fast.push(m, m.t !== 'clip'); else tell(m); }
 const tell = (m) => { if (cur?.ctl.readyState === 'open') cur.ctl.send(JSON.stringify(m)); };
 
 function drop(s) {
   s.dead = true;
   clearInterval(s.stats); clearInterval(s.resend); clearTimeout(s.limit); clearTimeout(s.lost);
+  s.fast?.stop();
   s.signal?.close();
   s.pc.close();
   if (cur === s) cur = null;
@@ -41,7 +45,7 @@ function drop(s) {
 async function connect() {
   if (cur) drop(cur);
   ended = false;
-  overlay(everConnected ? 'Reconectando' : `Conectando${info.title ? ' a ' + info.title : ''}`,
+  overlay(everConnected ? 'Reconectando' : info.title ? tr('Conectando a {0}', info.title) : 'Conectando',
     everConnected ? ($('o-detail').textContent || 'A conexão caiu. Estou tentando de novo sozinho.') : 'Procurando o outro computador.');
   const pc = new RTCPeerConnection({ iceServers: info.ice });
   const s = { pc, sid: crypto.randomUUID(), up: false };
@@ -72,10 +76,10 @@ async function connect() {
   const offer = { t: 'offer', sid: s.sid, name: info.name, sdp };
   s.signal = new Signal({
     keys, role: 'viewer', relays: info.relays,
-    onStatus: (n) => { if (n && !s.answered) s.signal.send(offer); },
     onMessage: (m) => reply(s, m),
   });
-  s.resend = setInterval(() => { if (!s.answered) s.signal.send(offer); }, 4000);
+  s.signal.announce(offer);
+  s.resend = setInterval(() => { if (!s.answered) s.signal.announce(offer); }, 5000);
   s.limit = setTimeout(() => giveUp(s), 25000);
 }
 
@@ -94,6 +98,7 @@ async function reply(s, m) {
     overlay('O outro PC não conseguiu mostrar a tela', 'Isso acontece quando ele está bloqueado ou sem monitor.', 'Tentar de novo');
   } else if (m.t === 'answer' && !s.answered) {
     s.answered = s.found = true;
+    s.signal.hush();
     clearInterval(s.resend); clearTimeout(s.limit);
     s.limit = setTimeout(() => giveUp(s), 25000);
     if (!everConnected) overlay('Computador encontrado', 'Abrindo a conexão direta.');
@@ -104,8 +109,9 @@ async function reply(s, m) {
 const REFUSED = {
   refused: ['Acesso recusado', 'A pessoa no outro computador recusou.'],
   tries: ['Senha errada', 'As tentativas acabaram. PCs novos ficam bloqueados por 10 minutos.'],
-  late: ['A senha venceu', 'Ela vale por 2 minutos. Tente de novo para gerar outra.'],
-  blocked: ['PCs novos estão bloqueados', 'Houve senha errada ou recusa há pouco. Espere alguns minutos.'],
+  codetries: ['Código errado', 'As tentativas acabaram. Espere 5 minutos e confira se a hora do celular está certa.'],
+  late: ['O tempo acabou', 'A senha vale por 2 minutos. Tente de novo.'],
+  blocked: ['Acesso bloqueado por enquanto', 'Houve senha errada ou recusa há pouco. Espere alguns minutos.'],
   busy: ['Outro PC está sendo aprovado', 'Espere um instante e tente de novo.'],
   bad: ['Este PC não foi reconhecido', 'A identificação dele não conferiu.'],
   screen: ['O outro PC não conseguiu mostrar a tela', 'Isso acontece quando ele está bloqueado ou sem monitor.'],
@@ -121,8 +127,8 @@ function giveUp(s) {
   const net = s.signal.online;
   drop(s);
   if (everConnected) {
-    $('o-detail').textContent = found ? 'O outro PC respondeu, mas a conexão não abriu. Continuo tentando.'
-      : 'O outro PC não respondeu: pode estar desligado, sem internet ou com o código trocado. Continuo tentando.';
+    $('o-detail').textContent = tr(found ? 'O outro PC respondeu, mas a conexão não abriu. Continuo tentando.'
+      : 'O outro PC não respondeu: pode estar desligado, sem internet ou com o código trocado. Continuo tentando.');
     return setTimeout(() => { if (!ended && !cur) connect(); }, 3000);
   }
   ended = true;
@@ -130,8 +136,8 @@ function giveUp(s) {
   else if (!found) overlay('Computador não encontrado', 'Veja se ele está ligado, com o Nearhand aberto e o acesso ativado, e se o código não mudou.', 'Tentar de novo');
   else {
     overlay('A rede impediu a conexão direta', direct
-      ? 'Os dois PCs se encontraram, mas um firewall ou roteador bloqueou o caminho. Um servidor TURN em Ajustes de rede resolve.'
-      : 'Esta rede parece bloquear conexões UDP, comum em empresas. Um servidor TURN em Ajustes de rede resolve.', 'Tentar de novo');
+      ? 'Os dois PCs se encontraram, mas um firewall ou roteador bloqueou o caminho. Um servidor TURN resolve: veja Rede, em Configurações.'
+      : 'Esta rede parece bloquear conexões UDP, comum em empresas. Um servidor TURN resolve: veja Rede, em Configurações.', 'Tentar de novo');
   }
 }
 
@@ -153,14 +159,21 @@ async function control(s, m) {
       overlay(null);
       video.focus();
       s.v = Number(m.v) || 1;
+      if (s.v >= 3) {
+        s.fast = new FastSender(tell, (m) => { if (s.move.readyState === 'open') s.move.send(JSON.stringify(m)); });
+      }
       if (s.v >= 2) { setQuality(s); watchSpeed(s); }
       $('quality').hidden = s.v < 2;
     }
     const n = Math.min(Number(m.screens) || 1, 16);
     $('screen').hidden = n < 2;
-    $('screen').replaceChildren(...Array.from({ length: n }, (_, i) => new Option(`Monitor ${i + 1}`, i, false, i === m.current)));
+    $('screen').replaceChildren(...Array.from({ length: n }, (_, i) => new Option(tr('Monitor {0}', i + 1), i, false, i === m.current)));
   } else if (m.t === 'pong') { s.ctlMs = Math.round(performance.now() - m.at); s.pingAt = 0; }
   else if (m.t === 'clip' && typeof m.s === 'string') call('clip-write', m.s);
+  else if (m.t === 'idle') {
+    if (m.left) toast(tr('Sem uso há um tempo. A sessão vai ser encerrada em {0} segundos. Mexa o mouse para continuar.', Number(m.left)), m.left * 1000);
+    else $('toast').hidden = true;
+  }
   else if (m.t === 'auth' && !s.up) {
     s.auth = true;
     clearTimeout(s.limit);
@@ -168,17 +181,27 @@ async function control(s, m) {
     const proof = await call('device-sign', text);
     if (!s.dead) tell({ t: 'id', ...proof });
   } else if (m.t === 'pin' && !s.up) {
-    overlay(m.wrong ? 'Senha errada, tente de novo' : 'Este PC ainda não foi aprovado',
-      'Digite a senha de 6 números que apareceu na tela do outro computador. É só na primeira vez.');
+    s.code = !!m.code;
+    if (s.code) {
+      overlay(m.wrong ? 'Código errado, tente de novo' : 'Digite o código do celular',
+        'Abra o app autenticador e digite os 6 números do Nearhand. Um código de reserva também serve.');
+    } else {
+      overlay(m.wrong ? 'Senha errada, tente de novo' : 'Este PC ainda não foi aprovado',
+        'Digite a senha de 6 números que apareceu na tela do outro computador. É só na primeira vez.');
+    }
+    $('pin-in').maxLength = s.code ? 12 : 7;
     $('pin').hidden = false;
     $('pin-in').value = '';
     $('pin-in').focus();
   } else if (m.t === 'no') {
     ended = true; drop(s);
-    overlay(...(REFUSED[m.why] || REFUSED.refused), 'Tentar de novo');
+    const why = m.why === 'tries' && s.code ? 'codetries' : m.why;
+    overlay(...(REFUSED[why] || REFUSED.refused), 'Tentar de novo');
   } else if (m.t === 'bye') {
     ended = true; drop(s);
-    overlay('Acesso encerrado', 'O outro computador encerrou a conexão.', 'Conectar de novo');
+    if (m.why === 'idle') overlay('Encerrado por falta de uso', 'Ninguém mexeu no mouse nem no teclado por um tempo.', 'Conectar de novo');
+    else overlay('Acesso encerrado', 'O outro computador encerrou a conexão.', 'Conectar de novo');
+    if (everConnected) send('viewer-ended');
   }
 }
 
@@ -263,7 +286,7 @@ const press = (d) => (e) => {
   e.preventDefault();
   pending = resting = null;
   video.focus();
-  tell({ t: 'b', n: ++seq, b: e.button, d, ...point(e) });
+  command({ t: 'b', n: ++seq, b: e.button, d, ...point(e) });
 };
 video.addEventListener('pointerdown', (e) => video.setPointerCapture(e.pointerId));
 video.addEventListener('mousedown', press(true));
@@ -272,29 +295,29 @@ video.addEventListener('contextmenu', (e) => e.preventDefault());
 video.addEventListener('wheel', (e) => {
   e.preventDefault();
   const k = e.deltaMode ? 40 : 1.2;
-  tell({ t: 'w', dx: e.deltaX * k, dy: e.deltaY * k });
+  command({ t: 'w', dx: e.deltaX * k, dy: e.deltaY * k });
 }, { passive: false });
 const key = (d) => (e) => {
   if (document.activeElement !== video || !cur?.up) return;
   e.preventDefault();
   // O Windows só avisa quando o Print Screen é solto: o "apertar" precisa ser enviado junto.
   if (e.code === 'PrintScreen') { if (!d) combo('PrintScreen'); return; }
-  tell({ t: 'k', c: e.code, d });
+  command({ t: 'k', c: e.code, d });
 };
 function combo(keys) {
   const list = keys.split('+');
-  for (const c of list) tell({ t: 'k', c, d: true });
-  for (const c of list.reverse()) tell({ t: 'k', c, d: false });
+  for (const c of list) command({ t: 'k', c, d: true });
+  for (const c of list.reverse()) command({ t: 'k', c, d: false });
 }
 // Atalhos que o Windows deste PC não deixa passar.
 $('keys').onchange = (e) => { const k = e.target.value; e.target.value = ''; video.focus(); combo(k); };
 window.addEventListener('keydown', key(true));
 window.addEventListener('keyup', key(false));
-video.addEventListener('blur', () => tell({ t: 'up' }));
-window.addEventListener('blur', () => tell({ t: 'up' }));
+video.addEventListener('blur', () => command({ t: 'up' }));
+window.addEventListener('blur', () => command({ t: 'up' }));
 
 /* ---------- barra ---------- */
-on('clip', (text) => { if (fitsMessage(text)) tell({ t: 'clip', s: text }); });
+on('clip', (text) => { if (fitsMessage(text)) command({ t: 'clip', s: text }); });
 $('screen').onchange = (e) => { tell({ t: 'screen', i: Number(e.target.value) }); video.focus(); };
 function sendFiles(list) {
   for (const f of list) {
@@ -316,25 +339,30 @@ $('full').onclick = async () => {
   video.focus();
 };
 document.addEventListener('fullscreenchange', () => {
-  $('full').textContent = document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia';
+  $('full').textContent = tr(document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia');
 });
 document.addEventListener('pointermove', (e) => {
   document.body.classList.toggle('peek', e.clientY < 4 || (e.clientY < 48 && document.body.classList.contains('peek')));
 });
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => { e.preventDefault(); sendFiles([...e.dataTransfer.files]); });
-$('close').onclick = () => { ended = true; if (cur) drop(cur); window.close(); };
+$('close').onclick = () => send('viewer-close'); // window.close() cortaria a conexão antes do aviso
+on('leave', () => {
+  ended = true;
+  tell({ t: 'bye' });
+  setTimeout(() => { if (cur) drop(cur); }, 150);
+});
 $('pin').onsubmit = (e) => {
   e.preventDefault();
-  const pin = $('pin-in').value.replace(/\D/g, '');
-  if (pin.length === 6) { tell({ t: 'pin', pin }); overlay('Conferindo a senha'); }
+  const pin = $('pin-in').value.replace(/[^a-z0-9]/gi, '');
+  if (/^\d{6}$/.test(pin) || (cur?.code && pin.length === 10)) { tell({ t: 'pin', pin }); overlay('Conferindo'); }
 };
 $('retry').onclick = () => { everConnected = false; connect(); };
 window.addEventListener('beforeunload', () => { ended = true; if (cur) drop(cur); });
 
 (async () => {
   info = await call('viewer-info');
-  $('name').textContent = info.title || 'Conectando';
+  $('name').textContent = info.title || tr('Conectando');
   keys = await deriveKeys(info.code);
   connect();
 })();

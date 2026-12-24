@@ -45,6 +45,7 @@ export class Signal {
     ws.onopen = () => {
       delay = 1000;
       subscribe();
+      if (this.pending) ws.send(this.pending);
       this.onStatus?.(this.online);
       // Depois de o PC dormir, o socket pode parecer aberto e estar morto.
       beat = setInterval(() => {
@@ -76,7 +77,19 @@ export class Signal {
     } catch { /* mensagem que não é nossa ou foi adulterada */ }
   }
 
-  async send(msg) {
+  /** Pedido que cada relay recebe uma vez, assim que conecta. Mandar a todos a cada conexão faz os relays bloquearem por excesso. */
+  async announce(msg) {
+    this.pending = await this.#pack(msg);
+    this.#spread(this.pending);
+  }
+  /** Já houve resposta: quem conectar daqui em diante não precisa do pedido. */
+  hush() { this.pending = null; }
+
+  async send(msg) { this.#spread(await this.#pack(msg)); }
+
+  #spread(text) { for (const ws of this.sockets.values()) if (ws.readyState === 1) ws.send(text); }
+
+  async #pack(msg) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const body = new Uint8Array(await crypto.subtle.encrypt(
       { name: 'AES-GCM', iv }, this.keys.key, enc.encode(JSON.stringify({ ...msg, from: this.role }))));
@@ -86,8 +99,7 @@ export class Signal {
       kind: KIND, created_at: Math.floor(Date.now() / 1000),
       tags: [['x', this.keys.topic]], content: b64(raw),
     }, this.sk);
-    const text = JSON.stringify(['EVENT', ev]);
-    for (const ws of this.sockets.values()) if (ws.readyState === 1) ws.send(text);
+    return JSON.stringify(['EVENT', ev]);
   }
 
   close() {

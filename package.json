@@ -1,8 +1,8 @@
 {
   "name": "nearhand",
   "productName": "Nearhand",
-  "version": "1.0.6",
-  "description": "Acesso remoto simples, direto e sem login",
+  "version": "1.1.0",
+  "description": "Simple remote access for Windows, direct and without login",
   "author": "AjKaBaL",
   "license": "MIT",
   "private": true,
@@ -10,7 +10,8 @@
   "scripts": {
     "build": "esbuild src/home.js src/viewer.js --bundle --format=iife --outdir=src/bundle --log-level=warning",
     "start": "npm run build && electron .",
-    "test": "npm run build && node test/trust.js && node test/e2e.js",
+    "test": "npm run build && node test/i18n.js && node test/trust.js && node test/e2e.js && node test/security.js",
+    "shots": "npm run build && node test/shots.js",
     "dist": "npm run build && electron-builder --win"
   },
   "build": {
@@ -21,7 +22,8 @@
     },
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "LICENSE"
     ],
     "asarUnpack": [
       "node_modules/koffi/**",
@@ -35,13 +37,27 @@
       "icon": "src/icon.png"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "displayLanguageSelector": true,
+      "multiLanguageInstaller": true,
+      "installerLanguages": [
+        "en_US",
+        "pt_BR",
+        "es_ES",
+        "zh_CN",
+        "ru_RU"
+      ],
+      "include": "build/installer.nsh",
+      "createDesktopShortcut": true,
+      "runAfterFinish": true,
       "artifactName": "Nearhand-Setup-${version}.${ext}"
     },
     "portable": {
       "artifactName": "Nearhand-Portable-${version}.${ext}"
-    }
+    },
+    "copyright": "Copyright © 2026 AjKaBaL"
   },
   "dependencies": {
     "koffi": "^3.5.1"
@@ -52,6 +68,7 @@
     "esbuild": "^0.28.2",
     "nostr-tools": "^2.26.1",
     "playwright-core": "^1.66.1",
+    "qrcode-generator": "^2.0.4",
     "ws": "^8.23.4"
   }
 }

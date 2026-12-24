@@ -1,11 +1,15 @@
 // Lado que é acessado: espera um pedido com o código certo e envia a tela.
 import { Signal, accessText, deriveKeys, gathered, fitsMessage } from './signal.js';
 import { FileLink } from './files.js';
+import { InOrder } from './order.js';
 
 const { call, send, input, on } = window.nearhand;
 
 // alta, média, leve
 const QUALITY = [{ w: 1920, fps: 30, rate: 6000000 }, { w: 1280, fps: 15, rate: 2000000 }, { w: 960, fps: 10, rate: 900000 }];
+
+const REPEATABLE = ['b', 'w', 'k', 'up'];
+const ORDERED = [...REPEATABLE, 'clip'];
 
 export const fileStore = {
   begin: (name) => call('file-begin', name),
@@ -21,8 +25,9 @@ export class Host {
     this.active = null;
     this.code = null;
     on('stop-hosting', () => this.kick());
+    setInterval(() => this.#watchIdle(), 1000);
     on('pin-refused', (sid) => { const s = this.sessions.get(sid); if (s) this.#refuse(s, 'refused'); });
-    on('clip', (text) => { if (fitsMessage(text)) this.#tell({ t: 'clip', s: text }); });
+    on('clip', (text) => { if (this.state?.clip && fitsMessage(text)) this.#tell({ t: 'clip', s: text }); });
   }
 
   async configure(state) {
@@ -44,10 +49,20 @@ export class Host {
     });
   }
 
-  kick() {
-    this.#tell({ t: 'bye' });
+  kick(why = 'host') {
+    this.#tell({ t: 'bye', why });
     const s = [...this.sessions.values()];
-    setTimeout(() => s.forEach((x) => this.#end(x)), 150);
+    for (const x of s) x.why = why; // o outro lado pode fechar antes: não é queda
+    setTimeout(() => s.forEach((x) => this.#end(x, why)), 150);
+  }
+
+  /** Encerra a sessão esquecida aberta, com aviso um minuto antes. */
+  #watchIdle() {
+    const s = this.active; const max = this.state?.idleMs;
+    if (!s || !max) return;
+    const left = max - (Date.now() - s.touched);
+    if (left <= 0) { if (!s.idle) { s.idle = true; this.kick('idle'); } }
+    else if (left <= Math.min(60000, max / 2) && !s.warned) { s.warned = true; this.#tell({ t: 'idle', left: Math.ceil(left / 1000) }); }
   }
 
   #tell(m) { const c = this.active?.ctl; if (c?.readyState === 'open') c.send(JSON.stringify(m)); }
@@ -55,7 +70,10 @@ export class Host {
   async #message(m) {
     if (m.t !== 'offer' || typeof m.sid !== 'string') return;
     const old = this.sessions.get(m.sid);
-    if (old) { if (old.reply) this.signal.send(old.reply); return; }
+    if (old) { // o mesmo pedido chega por vários relays: uma resposta basta, e só repete se ele insistir
+      if (old.reply && Date.now() - (old.told || 0) > 3000) { old.told = Date.now(); this.signal.send(old.reply); }
+      return;
+    }
     if (this.sessions.size > 5) return;
     const signal = this.signal;
     const s = { sid: m.sid, name: String(m.name || 'Alguém').slice(0, 60) };
@@ -63,21 +81,21 @@ export class Host {
     try {
       if (this.state.ask) {
         s.reply = { t: 'wait', sid: s.sid };
-        signal.send(s.reply);
+        s.told = Date.now(); signal.send(s.reply);
         if (!(await call('ask', s.name))) {
           s.reply = { t: 'denied', sid: s.sid };
-          signal.send(s.reply);
+          s.told = Date.now(); signal.send(s.reply);
           setTimeout(() => this.#end(s), 30000);
           return;
         }
       }
       await this.#answer(s, m.sdp);
       s.reply = { t: 'answer', sid: s.sid, sdp: s.pc.localDescription.sdp };
-      signal.send(s.reply);
+      s.told = Date.now(); signal.send(s.reply);
     } catch (err) {
       console.error(err);
       s.reply = { t: 'failed', sid: s.sid };
-      signal.send(s.reply);
+      s.told = Date.now(); signal.send(s.reply);
       setTimeout(() => this.#end(s), 15000);
     }
   }
@@ -115,13 +133,19 @@ export class Host {
     await gathered(pc);
   }
 
+  /** Largura real da imagem. Até o primeiro quadro, a captura informa o limite pedido, não o tamanho da tela. */
+  #width(s) {
+    const known = [s.track?.getSettings().width, s.screens[s.current]?.width].filter((w) => w > 0);
+    return known.length ? Math.min(...known) : 0;
+  }
+
   async #quality(s) {
     const q = QUALITY[s.level ?? 1];
     const p = s.sender.getParameters();
     p.degradationPreference = 'maintain-resolution';
     for (const e of p.encodings) {
       e.maxBitrate = q.rate; e.maxFramerate = q.fps;
-      e.scaleResolutionDownBy = Math.max(1, (s.track?.getSettings().width || q.w) / q.w);
+      e.scaleResolutionDownBy = Math.max(1, this.#width(s) / q.w);
     }
     await s.sender.setParameters(p).catch((err) => console.error(err));
   }
@@ -167,14 +191,14 @@ export class Host {
       if (s.ended) return call('gate-forget', s.sid);
       clearTimeout(s.wait);
       if (r === 'trusted') return this.#start(s);
-      if (r !== 'new') return this.#refuse(s, r);
-      s.asking = true;
-      s.ctl.send(JSON.stringify({ t: 'pin' }));
+      if (r !== 'new' && r !== 'code') return this.#refuse(s, r);
+      s.asking = r;
+      s.ctl.send(JSON.stringify({ t: 'pin', code: r === 'code' }));
       s.wait = setTimeout(() => this.#refuse(s, 'late'), 120000);
     } else if (m.t === 'pin' && s.asking) {
       const r = await call('gate-pin', s.sid, String(m.pin).slice(0, 20));
       if (s.ended) return;
-      if (r === 'wrong') return s.ctl.send(JSON.stringify({ t: 'pin', wrong: true }));
+      if (r === 'wrong') return s.ctl.send(JSON.stringify({ t: 'pin', wrong: true, code: s.asking === 'code' }));
       s.asking = false;
       clearTimeout(s.wait);
       if (r === 'ok') this.#start(s); else this.#refuse(s, 'tries');
@@ -182,7 +206,9 @@ export class Host {
   }
 
   #refuse(s, why) {
-    if (s.ended || this.active === s) return;
+    if (s.ended || s.refused || this.active === s) return;
+    s.refused = true;
+    send('denied', { name: s.name, why });
     if (s.ctl?.readyState === 'open') s.ctl.send(JSON.stringify(why === 'old' ? { t: 'bye' } : { t: 'no', why }));
     setTimeout(() => this.#end(s), 400);
   }
@@ -197,8 +223,10 @@ export class Host {
       return this.#refuse(s, 'screen');
     }
     if (s.ended) return;
-    if (this.active && this.active !== s) this.#end(this.active);
+    if (this.active && this.active !== s) this.#end(this.active, 'replaced');
     this.active = s;
+    s.touched = Date.now();
+    s.order = new InOrder((m) => this.#command(s, m));
     await call('use-display', s.screens[s.current].display);
     await call('hosting', s.name, s.sid);
     this.#hello(s);
@@ -206,29 +234,48 @@ export class Host {
   }
 
   #hello(s) {
-    s.ctl.send(JSON.stringify({ t: 'hello', v: 2, name: this.state.name, screens: s.screens.length, current: s.current }));
+    s.ctl.send(JSON.stringify({ t: 'hello', v: 3, name: this.state.name, screens: s.screens.length, current: s.current }));
   }
 
   async #control(s, data) {
     let m;
     try { m = JSON.parse(data); } catch { return; }
     if (this.active !== s) return this.#gate(s, m); // antes da aprovação só a identificação é ouvida
-    if (m.t === 'm') {
-      if (m.n && m.n < s.seq) return; // posição velha que chegou depois
-      s.seq = m.n || 0;
-      s.moves = (s.moves || 0) + 1;
-      input(m);
-    } else if (['b', 'w', 'k', 'up'].includes(m.t)) {
+    if (m.t === 'r') { // cópias rápidas dos últimos comandos, ver order.js
+      if (Array.isArray(m.l)) for (const x of m.l.slice(0, 50)) if (REPEATABLE.includes(x?.t)) s.order.push(x, true);
+      return;
+    }
+    if (m.q !== undefined && ORDERED.includes(m.t)) return s.order.push(m);
+    if (m.t !== 'm') return this.#command(s, m);
+    this.#touch(s);
+    if (m.n && m.n < s.seq) return; // posição velha que chegou depois
+    s.seq = m.n || 0;
+    s.moves = (s.moves || 0) + 1;
+    input(m);
+  }
+
+  #touch(s) {
+    s.touched = Date.now();
+    if (s.warned) { s.warned = false; this.#tell({ t: 'idle', left: 0 }); }
+  }
+
+  async #command(s, m) {
+    if (this.active !== s) return;
+    if (REPEATABLE.includes(m.t)) {
+      if (m.t !== 'up') this.#touch(s);
       if (m.n) s.seq = m.n;
       s.keys = (s.keys || 0) + 1;
       input(m);
     } else if (m.t === 'ping') s.ctl.send(JSON.stringify({ t: 'pong', at: m.at }));
     else if (m.t === 'quality' && QUALITY[m.level]) { s.level = m.level; await this.#quality(s); }
+    else if (m.t === 'bye') this.#end(s, 'viewer');
     else if (m.t === 'stat') {
       const nums = Object.entries(m).filter(([, v]) => Number.isFinite(v)).slice(0, 20).map(([k, v]) => `${k.slice(0, 8)}=${v}`);
       const o = [...(await s.sender.getStats()).values()].find((x) => x.type === 'outbound-rtp');
       const cap = s.track.getSettings();
-      const want = Math.min(cap.width || 0, QUALITY[s.level ?? 1].w);
+      const want = Math.min(this.#width(s), QUALITY[s.level ?? 1].w);
+      const scale = s.sender.getParameters().encodings[0]?.scaleResolutionDownBy;
+      if (Math.abs(scale - Math.max(1, this.#width(s) / QUALITY[s.level ?? 1].w)) > 0.01) await this.#quality(s); // o tamanho da tela mudou
       if (m.via === 1) s.small = o?.frameWidth && o.frameWidth < want * 0.7 ? (s.small || 0) + 1 : 0;
       if (s.small >= 2 && (s.fixes = (s.fixes || 0) + 1) <= 3) { // ficou presa em resolução baixa: recomeçar a captura zera o ajuste
         s.small = 0;
@@ -237,9 +284,14 @@ export class Host {
         await this.#quality(s);
       }
       nums.push(`captura=${cap.width}x${cap.height}`, `envio=${o?.frameWidth}`, `limite=${o?.qualityLimitationReason}`, `escala=${s.sender.getParameters().encodings[0]?.scaleResolutionDownBy}`);
-      send('diag', `${nums.join(' ')} | chegaram mouse=${s.moves || 0} outros=${s.keys || 0}`);
+      // Parado, uma linha por minuto basta; em uso ou com lentidão, tudo.
+      const busy = `${s.moves}/${s.keys}` !== s.seenWork; const slow = m.ctl > 200 || m.lag > 200;
+      if (!busy && !slow && Date.now() - (s.noted || 0) < 60000) return;
+      if (m.via === 2 && !slow) return;
+      s.seenWork = `${s.moves}/${s.keys}`; s.noted = Date.now();
+      send('diag', `${nums.join(' ')} | chegaram mouse=${s.moves || 0} outros=${s.keys || 0} rapidos=${s.order.fast}`);
     }
-    else if (m.t === 'clip' && typeof m.s === 'string') call('clip-write', m.s);
+    else if (m.t === 'clip' && typeof m.s === 'string' && this.state.clip) call('clip-write', m.s);
     else if (m.t === 'screen' && s.screens[m.i]) {
       s.current = m.i;
       await this.#show(s);
@@ -257,7 +309,7 @@ export class Host {
     }
   }
 
-  #end(s) {
+  #end(s, why = 'lost') {
     if (!this.sessions.delete(s.sid)) return;
     s.ended = true;
     clearTimeout(s.timer);
@@ -268,7 +320,7 @@ export class Host {
     if (this.active === s) {
       this.active = null;
       input({ t: 'up' });
-      call('hosting', null);
+      call('hosting', null, null, s.why || why);
       this.onStatus(this.signal ? (this.signal.online ? 'ready' : 'connecting') : 'off');
     }
   }
