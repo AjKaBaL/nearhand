@@ -38,6 +38,7 @@ async function launch(name, env = {}) {
   const dir = path.join(tmp, name);
   fs.mkdirSync(dir, { recursive: true });
   const app = await _electron.launch({
+    colorScheme: null, // sem isto o Playwright força o modo claro
     ...(packaged ? { executablePath: path.resolve(packaged), args: [] } : { executablePath: require('electron'), args: [root] }),
     env: { ...process.env, NEARHAND_TEST_DIR: dir, ...env },
   });
@@ -70,6 +71,13 @@ const ok = (t) => console.log('ok  ' + t);
   const code = await a.page.textContent('#code');
   assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   ok('os dois abriram sem login');
+
+  const bg = () => b.page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  assert.strictEqual(await bg(), 'rgb(22, 26, 24)');
+  await b.page.check('#light');
+  await until(async () => (await bg()) === 'rgb(244, 241, 234)', 'modo claro');
+  assert(JSON.parse(fs.readFileSync(path.join(b.dir, 'nearhand.json'), 'utf8')).light, 'modo claro não foi salvo');
+  ok('abre escuro, e o modo claro funciona e fica salvo');
 
   await b.page.fill('#target', 'ABCD');
   await b.page.click('#form .primary');

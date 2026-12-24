@@ -1,5 +1,5 @@
 const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain,
-  nativeImage, powerSaveBlocker, safeStorage, screen, session } = require('electron');
+  nativeImage, nativeTheme, powerSaveBlocker, safeStorage, screen, session } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -34,7 +34,7 @@ const seal = (s) => safeStorage.encryptString(s).toString('base64');
 const unseal = (s) => safeStorage.decryptString(Buffer.from(s, 'base64'));
 
 function loadStore() {
-  const base = { code: null, enabled: true, ask: false, always: false, turn: null, machines: [] };
+  const base = { code: null, enabled: true, ask: false, always: false, light: false, turn: null, machines: [] };
   try { store = { ...base, ...JSON.parse(fs.readFileSync(storeFile(), 'utf8')) }; } catch { store = base; }
   try { if (!validCode(unseal(store.code))) throw 0; } catch { store.code = seal(newCode()); saveStore(); }
 }
@@ -56,7 +56,7 @@ function network() {
 }
 function publicState() {
   return {
-    ...network(), code: unseal(store.code), enabled: store.enabled, ask: store.ask, always: store.always,
+    ...network(), code: unseal(store.code), enabled: store.enabled, ask: store.ask, always: store.always, light: store.light,
     turn: turnServer(), machines: store.machines.map(({ id, name }) => ({ id, name })),
   };
 }
@@ -65,7 +65,7 @@ const refresh = () => home?.webContents.send('state', publicState());
 /* ---------- janelas ---------- */
 function makeWindow(opts, file) {
   const win = new BrowserWindow({
-    autoHideMenuBar: true, icon: path.join(__dirname, 'icon.png'), backgroundColor: '#f4f1ea', ...opts, show: false,
+    autoHideMenuBar: true, icon: path.join(__dirname, 'icon.png'), backgroundColor: store.light ? '#f4f1ea' : '#161a18', ...opts, show: false,
     ...(TEST ? { x: -30000, y: -30000, skipTaskbar: true, focusable: false } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
   });
@@ -86,7 +86,7 @@ function createHome() {
 
 function openViewer({ code, name, machineId, save }) {
   const title = name || 'Conectando';
-  const win = makeWindow({ width: 1280, height: 800, minWidth: 480, minHeight: 320, title, backgroundColor: '#161a18' }, 'viewer.html');
+  const win = makeWindow({ width: 1280, height: 800, minWidth: 480, minHeight: 320, title }, 'viewer.html');
   const id = win.webContents.id;
   viewers.set(id, { win, code, name, machineId, save });
   win.once('ready-to-show', () => reveal(win));
@@ -157,8 +157,8 @@ const any = (e) => isHome(e) || !!viewerOf(e);
 function registerIpc() {
   handle('state', isHome, () => publicState());
   handle('set', isHome, (_e, k, v) => {
-    if (!['enabled', 'ask', 'always'].includes(k)) return;
-    store[k] = !!v; saveStore(); applyAlways(); refresh();
+    if (!['enabled', 'ask', 'always', 'light'].includes(k)) return;
+    store[k] = !!v; saveStore(); applyAlways(); applyTheme(); refresh();
   });
   handle('set-turn', isHome, (_e, t) => {
     const urls = String(t?.urls || '').trim();
@@ -280,6 +280,9 @@ function registerIpc() {
   handle('file-close', isHome, async (e, id) => { const f = mine(outgoing, e, id); outgoing.delete(id); await f.fh.close(); });
 }
 
+/* Escuro por padrão. O CSS de todas as janelas segue esta escolha, não a do Windows. */
+function applyTheme() { nativeTheme.themeSource = store.light ? 'light' : 'dark'; }
+
 /* ---------- sempre disponível ---------- */
 function applyAlways() {
   const on = store.always && store.enabled;
@@ -303,6 +306,7 @@ else {
     session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(allowed.includes(p)));
     session.defaultSession.setPermissionCheckHandler((_w, p) => allowed.includes(p));
     loadStore();
+    applyTheme();
     input = createInput({ dryRun: !!TEST });
     if (TEST) global.__nearhand = { input, fake };
     registerIpc();

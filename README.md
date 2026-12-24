@@ -11,6 +11,7 @@ Each PC has a 12-character access code. Type it once on the other PC and the com
 - Text clipboard and file transfer in both directions
 - Monitor switching and full screen
 - Automatic reconnection
+- Dark by default, with a light mode option
 - A visible notice on the PC being accessed, with a button to end the session
 
 ## Use

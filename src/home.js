@@ -52,7 +52,7 @@ function render(s) {
   state = s;
   $('code').textContent = pretty(s.code);
   $('mine').classList.toggle('disabled', !s.enabled);
-  for (const k of ['enabled', 'ask', 'always']) $(k).checked = s[k];
+  for (const k of ['enabled', 'ask', 'always', 'light']) $(k).checked = s[k];
   $('list').replaceChildren(...s.machines.map(machineRow));
   $('empty').hidden = s.machines.length > 0;
   if (!$('net').open) {
@@ -63,7 +63,7 @@ function render(s) {
   host.configure(s);
 }
 
-for (const k of ['enabled', 'ask', 'always']) $(k).onchange = (e) => call('set', k, e.target.checked);
+for (const k of ['enabled', 'ask', 'always', 'light']) $(k).onchange = (e) => call('set', k, e.target.checked);
 $('copy').onclick = async () => {
   await call('copy', pretty(state.code));
   $('copy').textContent = 'Copiado';
