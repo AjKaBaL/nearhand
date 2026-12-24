@@ -1,5 +1,5 @@
 // Lado que é acessado: espera um pedido com o código certo e envia a tela.
-import { Signal, deriveKeys, gathered, fitsMessage } from './signal.js';
+import { Signal, accessText, deriveKeys, gathered, fitsMessage } from './signal.js';
 import { FileLink } from './files.js';
 
 const { call, send, input, on } = window.nearhand;
@@ -21,6 +21,7 @@ export class Host {
     this.active = null;
     this.code = null;
     on('stop-hosting', () => this.kick());
+    on('pin-refused', (sid) => { const s = this.sessions.get(sid); if (s) this.#refuse(s, 'refused'); });
     on('clip', (text) => { if (fitsMessage(text)) this.#tell({ t: 'clip', s: text }); });
   }
 
@@ -95,7 +96,7 @@ export class Host {
         s.ctl = channel;
         channel.onmessage = (e) => this.#control(s, e.data);
         channel.onclose = () => this.#end(s);
-        if (channel.readyState === 'open') this.#start(s); else channel.onopen = () => this.#start(s);
+        if (channel.readyState === 'open') this.#greet(s); else channel.onopen = () => this.#greet(s);
       } else if (channel.label === 'move') {
         channel.onmessage = (e) => this.#control(s, e.data);
       } else if (channel.label === 'file') {
@@ -107,14 +108,11 @@ export class Host {
     s.current = Math.max(0, s.screens.findIndex((x) => x.primary));
     const tr = pc.getTransceivers().find((t) => t.receiver.track.kind === 'video');
     s.sender = tr.sender;
-    await this.#show(s);
-    tr.direction = 'sendonly';
+    tr.direction = 'sendonly'; // a captura só começa depois da aprovação, em #start
     const codecs = RTCRtpReceiver.getCapabilities('video').codecs;
     tr.setCodecPreferences([...codecs].sort((a, b) => (b.mimeType === 'video/VP9') - (a.mimeType === 'video/VP9'))); // H264 derrubava a resolução
-    await this.#quality(s); // antes do primeiro quadro, senão o navegador já começa reduzindo a imagem
     await pc.setLocalDescription(await pc.createAnswer());
     await gathered(pc);
-    await this.#quality(s);
   }
 
   async #quality(s) {
@@ -123,7 +121,7 @@ export class Host {
     p.degradationPreference = 'maintain-resolution';
     for (const e of p.encodings) {
       e.maxBitrate = q.rate; e.maxFramerate = q.fps;
-      e.scaleResolutionDownBy = Math.max(1, (s.track.getSettings().width || q.w) / q.w);
+      e.scaleResolutionDownBy = Math.max(1, (s.track?.getSettings().width || q.w) / q.w);
     }
     await s.sender.setParameters(p).catch((err) => console.error(err));
   }
@@ -154,11 +152,55 @@ export class Host {
     return track;
   }
 
+  /** Primeira coisa ao conectar: provar qual PC é. Quem não responde (versão antiga) não entra. */
+  #greet(s) {
+    s.nonce = [...crypto.getRandomValues(new Uint8Array(24))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    s.ctl.send(JSON.stringify({ t: 'auth', v: 3, nonce: s.nonce }));
+    s.wait = setTimeout(() => this.#refuse(s, 'old'), 20000);
+  }
+
+  async #gate(s, m) {
+    if (m.t === 'id' && s.nonce) {
+      const text = accessText(s.nonce, s.sid, s.pc.localDescription.sdp, s.pc.remoteDescription.sdp);
+      s.nonce = null; // cada desafio vale uma resposta
+      const r = await call('gate-check', { sid: s.sid, name: s.name, pub: m.pub, sig: m.sig, text });
+      if (s.ended) return call('gate-forget', s.sid);
+      clearTimeout(s.wait);
+      if (r === 'trusted') return this.#start(s);
+      if (r !== 'new') return this.#refuse(s, r);
+      s.asking = true;
+      s.ctl.send(JSON.stringify({ t: 'pin' }));
+      s.wait = setTimeout(() => this.#refuse(s, 'late'), 120000);
+    } else if (m.t === 'pin' && s.asking) {
+      const r = await call('gate-pin', s.sid, String(m.pin).slice(0, 20));
+      if (s.ended) return;
+      if (r === 'wrong') return s.ctl.send(JSON.stringify({ t: 'pin', wrong: true }));
+      s.asking = false;
+      clearTimeout(s.wait);
+      if (r === 'ok') this.#start(s); else this.#refuse(s, 'tries');
+    }
+  }
+
+  #refuse(s, why) {
+    if (s.ended || this.active === s) return;
+    if (s.ctl?.readyState === 'open') s.ctl.send(JSON.stringify(why === 'old' ? { t: 'bye' } : { t: 'no', why }));
+    setTimeout(() => this.#end(s), 400);
+  }
+
   async #start(s) {
+    try {
+      await this.#quality(s); // antes do primeiro quadro, senão o navegador já começa reduzindo a imagem
+      await this.#show(s);
+      await this.#quality(s);
+    } catch (err) {
+      console.error(err);
+      return this.#refuse(s, 'screen');
+    }
+    if (s.ended) return;
     if (this.active && this.active !== s) this.#end(this.active);
     this.active = s;
     await call('use-display', s.screens[s.current].display);
-    await call('hosting', s.name);
+    await call('hosting', s.name, s.sid);
     this.#hello(s);
     this.onStatus('busy', s.name);
   }
@@ -168,9 +210,9 @@ export class Host {
   }
 
   async #control(s, data) {
-    if (this.active !== s) return;
     let m;
     try { m = JSON.parse(data); } catch { return; }
+    if (this.active !== s) return this.#gate(s, m); // antes da aprovação só a identificação é ouvida
     if (m.t === 'm') {
       if (m.n && m.n < s.seq) return; // posição velha que chegou depois
       s.seq = m.n || 0;
@@ -219,6 +261,8 @@ export class Host {
     if (!this.sessions.delete(s.sid)) return;
     s.ended = true;
     clearTimeout(s.timer);
+    clearTimeout(s.wait);
+    call('gate-forget', s.sid);
     s.track?.stop();
     s.pc?.close();
     if (this.active === s) {

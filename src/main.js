@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { newDevice, signAs, createGate } = require('./trust');
 
 // Só para os testes: janelas fora da tela, sem mexer no mouse, no teclado nem no clipboard reais.
 const TEST = process.env.NEARHAND_TEST_DIR || null;
@@ -33,9 +34,10 @@ const seal = (s) => safeStorage.encryptString(s).toString('base64');
 const unseal = (s) => safeStorage.decryptString(Buffer.from(s, 'base64'));
 
 function loadStore() {
-  const base = { code: null, enabled: true, ask: false, always: false, light: false, turn: null, machines: [] };
+  const base = { code: null, enabled: true, ask: false, always: false, light: false, turn: null, machines: [], device: null, trusted: [] };
   try { store = { ...base, ...JSON.parse(fs.readFileSync(storeFile(), 'utf8')) }; } catch { store = base; }
   try { if (!validCode(unseal(store.code))) throw 0; } catch { store.code = seal(newCode()); saveStore(); }
+  try { signAs(unseal(store.device), ''); } catch { store.device = seal(newDevice()); saveStore(); }
 }
 function saveStore() {
   const tmp = storeFile() + '.tmp';
@@ -57,6 +59,7 @@ function publicState() {
   return {
     ...network(), code: unseal(store.code), enabled: store.enabled, ask: store.ask, always: store.always, light: store.light,
     turn: turnServer(), machines: store.machines.map(({ id, name }) => ({ id, name })),
+    trusted: store.trusted,
   };
 }
 const refresh = () => home?.webContents.send('state', publicState());
@@ -128,6 +131,24 @@ function setHosting(name) {
   watchClipboard();
   return input.hosting(hosting);
 }
+
+/* ---------- PCs novos: senha de uso único na tela deste PC ---------- */
+let pinWin = null; let hostingSid = null;
+const gate = createGate({
+  list: () => store.trusted,
+  add: (pc) => { store.trusted.push(pc); saveStore(); refresh(); },
+  show: (request) => {
+    pinWin?.destroy(); pinWin = null;
+    if (!request) return;
+    const a = screen.getPrimaryDisplay().workArea;
+    pinWin = makeWindow({
+      width: 300, height: 226, x: a.x + a.width - 300, y: a.y + a.height - 226 - 24 - 138 - 12, frame: false, thickFrame: false,
+      roundedCorners: false, resizable: false, minimizable: false, maximizable: false, alwaysOnTop: true, skipTaskbar: true, focusable: false,
+    }, 'pin.html');
+    pinWin.setAlwaysOnTop(true, 'screen-saver');
+    pinWin.once('ready-to-show', () => { pinWin?.webContents.send('pin', request); pinWin?.showInactive(); });
+  },
+});
 
 /* ---------- mouse e teclado (processo separado, ver input-process.js) ---------- */
 function startInput() {
@@ -261,7 +282,26 @@ function registerIpc() {
     return sources.map((s) => ({ source: s.id, display: s.display_id, primary: s.display_id === primary }));
   });
   handle('use-display', isHome, (_e, id) => { displayId = String(id); input.setDisplay(); });
-  handle('hosting', isHome, (_e, name) => setHosting(name ? String(name).slice(0, 60) : null));
+  handle('hosting', isHome, (_e, name, sid) => {
+    // Última barreira: sem autorização registrada aqui, nenhum comando é aceito.
+    if (name && !gate.deviceOf(sid)) throw new Error('não autorizado');
+    hostingSid = name ? sid : null;
+    return setHosting(name ? String(name).slice(0, 60) : null);
+  });
+  handle('gate-check', isHome, (_e, p) => gate.check({ ...p, sid: String(p.sid), name: String(p.name).slice(0, 60) }));
+  handle('gate-pin', isHome, (_e, sid, typed) => gate.enter(String(sid), typed));
+  handle('gate-forget', isHome, (_e, sid) => gate.forget(String(sid)));
+  handle('remove-trusted', isHome, (_e, id) => {
+    const live = hostingSid && gate.deviceOf(hostingSid) === id;
+    store.trusted = store.trusted.filter((d) => d.id !== id);
+    saveStore(); refresh();
+    if (live) home.webContents.send('stop-hosting');
+  });
+  ipcMain.on('pin-refuse', (e) => {
+    if (!pinWin || e.sender !== pinWin.webContents) return;
+    const sid = gate.refuse();
+    if (sid) home.webContents.send('pin-refused', sid);
+  });
   handle('ask', isHome, async (_e, name) => {
     if (TEST) return process.env.NEARHAND_TEST_ACCEPT !== '0';
     const r = await dialog.showMessageBox({
@@ -294,6 +334,11 @@ function registerIpc() {
     const v = viewerOf(e);
     watchClipboard();
     return { ...network(), code: v.code, title: v.name || null };
+  });
+  handle('device-sign', (e) => !!viewerOf(e), (_e, text) => {
+    // Assina só pedidos de acesso do Nearhand, nunca um texto qualquer.
+    if (!String(text).startsWith('nearhand-acesso|')) throw new Error('texto');
+    return signAs(unseal(store.device), String(text));
   });
   handle('viewer-connected', (e) => !!viewerOf(e), (e, hostName) => {
     const v = viewerOf(e);

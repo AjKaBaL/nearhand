@@ -2,11 +2,12 @@
 
 Simple remote access for Windows. No login, no account, no server of your own.
 
-Each PC has a 12-character access code. Type it once on the other PC and the computer is saved; after that it is one click. The interface is in Brazilian Portuguese.
+Each PC has a 12-character access code. Type it once on the other PC and the computer is saved. The first time, the PC being accessed also shows a one-time password that must be typed on the new PC. After that it is one click. The interface is in Brazilian Portuguese.
 
 ## Features
 
 - Screen viewing with mouse and keyboard control
+- New PCs need approval with a one-time password; approved PCs can be removed at any time
 - Saved computers, with codes encrypted by Windows
 - Text clipboard and file transfer in both directions
 - Monitor switching and full screen
@@ -24,7 +25,7 @@ Download from Releases:
 
 The files are not code-signed, so Windows may show an "unknown app" warning.
 
-The access code works like a password. Anyone who has it can control the PC. "Trocar código" replaces it and cuts off everyone who had the old one.
+The access code works like a password. On its own it is not enough: a PC that was never approved also needs the one-time password, valid for 2 minutes and 3 tries. Nothing is shown before approval. Anyone using an already approved PC can connect with one click, so lock it when you leave. "Trocar código" replaces it and cuts off everyone who had the old one.
 
 ## How it works
 

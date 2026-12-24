@@ -96,6 +96,12 @@ export class Signal {
   }
 }
 
+/** Texto que o PC assina ao pedir acesso: amarra a assinatura a esta conexão, para não servir em outra. */
+export function accessText(nonce, sid, hostSdp, viewerSdp) {
+  const print = (sdp) => /a=fingerprint:(\S+ \S+)/.exec(sdp)?.[1] || '';
+  return ['nearhand-acesso', nonce, sid, print(hostSdp), print(viewerSdp)].join('|');
+}
+
 /** Espera os endereços de rede ficarem prontos, para mandar tudo numa mensagem só. */
 export function gathered(pc, ms = 3000) {
   return new Promise((resolve) => {

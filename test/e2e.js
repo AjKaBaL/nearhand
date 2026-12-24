@@ -95,12 +95,34 @@ const ok = (t) => console.log('ok  ' + t);
   assert.match(await b.page.textContent('#error'), /12 letras/);
   ok('código incompleto é recusado com explicação');
 
+  const pinOf = async (x) => {
+    const p = await until(async () => x.app.windows().find((w) => w.url().endsWith('pin.html')), 'senha na tela de casa');
+    return until(async () => { const t = (await p.textContent('#pin')).replace(/\D/g, ''); return t.length === 6 && t; }, 'senha gerada');
+  };
+  const typePin = async (page, pin) => {
+    await page.waitForSelector('#pin:not([hidden])', { timeout: 20000 });
+    await page.fill('#pin-in', pin); await page.click('#pin button');
+  };
+  const wrongOf = (pin) => String((Number(pin) + 1) % 1000000).padStart(6, '0');
   const t0 = Date.now();
   let [v] = await Promise.all([b.app.waitForEvent('window'), (async () => {
     await b.page.fill('#target', code.toLowerCase()); await b.page.click('#form .primary');
   })()]);
   v.on('pageerror', (e) => console.log('  [viewer]', e.message));
+  await v.waitForSelector('#pin:not([hidden])', { timeout: 20000 });
+  const pin = await pinOf(a);
+  if (process.env.SHOTS) {
+    await a.app.windows().find((w) => w.url().endsWith('pin.html')).screenshot({ path: path.join(process.env.SHOTS, 'senha.png') });
+    await v.screenshot({ path: path.join(process.env.SHOTS, 'pedido.png') });
+  }
+  assert.strictEqual(await v.evaluate(() => document.getElementById('video').videoWidth), 0, 'imagem antes da aprovação');
+  await typePin(v, wrongOf(pin));
+  await until(async () => /errada/.test(await v.textContent('#o-title')), 'senha errada avisada');
+  assert.strictEqual(await v.evaluate(() => document.getElementById('video').videoWidth), 0, 'imagem com senha errada');
+  assert(!a.app.windows().some((w) => w.url().endsWith('banner.html')), 'acesso com senha errada');
+  await typePin(v, pin);
   await v.waitForSelector('#overlay', { state: 'hidden', timeout: 20000 });
+  ok('PC novo não vê nada sem a senha, erra e é avisado, acerta e entra');
   ok(`conectou em ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   const size = await until(() => v.evaluate(() => {
     const e = document.getElementById('video');
@@ -215,7 +237,44 @@ const ok = (t) => console.log('ok  ' + t);
   await a.page.waitForSelector('#status[data-s=ready]');
   [v] = await Promise.all([b.app.waitForEvent('window'), b.page.click('.machine')]);
   await v.waitForSelector('#overlay', { state: 'hidden', timeout: 20000 });
-  ok('um clique no computador salvo conecta');
+  ok('um clique no computador salvo conecta, sem pedir a senha de novo');
+
+  // Um estranho que descobriu o código
+  const c = await launch('estranho', env);
+  const enter = async () => {
+    const [w] = await Promise.all([c.app.waitForEvent('window'), (async () => {
+      await c.page.fill('#target', code); await c.page.click('#form .primary');
+    })()]);
+    return w;
+  };
+  await a.page.evaluate(() => {
+    const m = navigator.mediaDevices; const real = m.getUserMedia.bind(m);
+    window.__captures = 0;
+    m.getUserMedia = (o) => { window.__captures++; return real(o); };
+  });
+  const captures = 0;
+  const x = await enter();
+  const pin2 = await pinOf(a);
+  for (let i = 0; i < 3; i++) {
+    await typePin(x, wrongOf(pin2));
+    if (i < 2) await until(async () => /tente de novo/.test(await x.textContent('#o-title')), 'nova tentativa');
+  }
+  await until(async () => (await x.textContent('#o-title')) === 'Senha errada', 'estranho barrado');
+  await x.click('#retry');
+  await until(async () => /bloqueados/.test(await x.textContent('#o-title')), 'estranho bloqueado');
+  // Ao fechar, o navegador deixa um quadro vazio de 2x2; a tela de casa não pode ter chegado nem sido capturada.
+  assert(await x.evaluate(() => document.getElementById('video').videoWidth) <= 2, 'estranho viu a tela');
+  assert.strictEqual(await a.page.evaluate(() => window.__captures), captures, 'a tela foi capturada para o estranho');
+  assert(await v.isHidden('#overlay'), 'o estranho derrubou a sessão de quem já estava');
+  ok('estranho com o código: 3 erros, bloqueado, não vê a tela e não derruba quem está usando');
+  const forged = await a.page.evaluate(async () => {
+    const id = (await window.nearhand.call('state')).trusted[0].id;
+    const r = await window.nearhand.call('gate-check', { sid: 'falso', name: 'falso', pub: btoa(id), sig: 'AAAA', text: 'nearhand-acesso|x' });
+    const h = await window.nearhand.call('hosting', 'falso', 'falso').then(() => 'entrou', () => 'barrado');
+    return [r, h];
+  });
+  assert.deepStrictEqual(forged, ['bad', 'barrado']);
+  ok('identidade falsa é barrada');
 
   const bannerPage = await until(async () => a.app.windows().find((w) => w.url().endsWith('banner.html')), 'aviso');
   await until(async () => (await bannerPage.textContent('#who')).length > 0, 'texto do aviso');
@@ -231,9 +290,15 @@ const ok = (t) => console.log('ok  ' + t);
   await until(async () => (await v.textContent('#o-title')) === 'Acesso encerrado', 'encerrar pelo aviso');
   ok('o PC acessado vê o aviso e pode encerrar');
 
+  await a.page.evaluate(async () => window.nearhand.call('remove-trusted', (await window.nearhand.call('state')).trusted[0].id));
+  await v.click('#retry');
+  await until(async () => /bloqueados|ainda não foi aprovado/.test(await v.textContent('#o-title')), 'PC removido volta a ser novo');
+  ok('PC removido da lista perde o acesso');
+
   await a.page.click('#renew'); await a.page.click('#renew');
   await until(async () => (await a.page.textContent('#code')) !== code, 'código novo');
   await a.page.waitForSelector('#status[data-s=ready]');
+  await until(() => v.isVisible('#retry'), 'botão de tentar');
   await v.click('#retry');
   await until(async () => (await v.textContent('#o-title')) === 'Computador não encontrado', 'código antigo recusado', 40000);
   ok('trocar o código corta o acesso antigo');

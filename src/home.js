@@ -46,6 +46,19 @@ function machineRow(m) {
   return li;
 }
 
+function trustedRow(d) {
+  const li = document.createElement('li');
+  const name = document.createElement('span');
+  name.textContent = d.name;
+  name.title = `Aprovado em ${new Date(d.added).toLocaleString('pt-BR')}`;
+  const del = document.createElement('button');
+  del.className = 'quiet';
+  del.textContent = 'Remover';
+  del.onclick = () => call('remove-trusted', d.id);
+  li.append(name, del);
+  return li;
+}
+
 const fail = (text) => { $('error').textContent = text || ''; };
 
 function render(s) {
@@ -55,6 +68,8 @@ function render(s) {
   for (const k of ['enabled', 'ask', 'always', 'light']) $(k).checked = s[k];
   $('list').replaceChildren(...s.machines.map(machineRow));
   $('empty').hidden = s.machines.length > 0;
+  $('t-count').textContent = `PCs aprovados (${s.trusted.length})`;
+  $('t-list').replaceChildren(...s.trusted.map(trustedRow));
   if (!$('net').open) {
     $('t-url').value = s.turn?.urls || '';
     $('t-user').value = s.turn?.username || '';

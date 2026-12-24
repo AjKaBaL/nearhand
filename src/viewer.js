@@ -1,5 +1,5 @@
 // Lado que acessa: mostra a tela do outro PC e envia mouse, teclado, texto copiado e arquivos.
-import { Signal, deriveKeys, gathered, fitsMessage } from './signal.js';
+import { Signal, accessText, deriveKeys, gathered, fitsMessage } from './signal.js';
 import { FileLink } from './files.js';
 
 const { call, on } = window.nearhand;
@@ -17,6 +17,7 @@ function overlay(title, detail = '', button = null) {
   $('o-title').textContent = title || '';
   $('o-detail').textContent = detail;
   $('retry').hidden = !button;
+  $('pin').hidden = true;
   if (button) $('retry').textContent = button;
 }
 let toastTimer;
@@ -100,8 +101,22 @@ async function reply(s, m) {
   }
 }
 
+const REFUSED = {
+  refused: ['Acesso recusado', 'A pessoa no outro computador recusou.'],
+  tries: ['Senha errada', 'As tentativas acabaram. PCs novos ficam bloqueados por 10 minutos.'],
+  late: ['A senha venceu', 'Ela vale por 2 minutos. Tente de novo para gerar outra.'],
+  blocked: ['PCs novos estão bloqueados', 'Houve senha errada ou recusa há pouco. Espere alguns minutos.'],
+  busy: ['Outro PC está sendo aprovado', 'Espere um instante e tente de novo.'],
+  bad: ['Este PC não foi reconhecido', 'A identificação dele não conferiu.'],
+  screen: ['O outro PC não conseguiu mostrar a tela', 'Isso acontece quando ele está bloqueado ou sem monitor.'],
+};
+
 function giveUp(s) {
   if (s.dead || s.up) return;
+  if (s.auth && !everConnected) {
+    drop(s); ended = true;
+    return overlay('A conexão caiu', 'Ela foi interrompida antes de o acesso ser liberado.', 'Tentar de novo');
+  }
   const { found, direct } = s;
   const net = s.signal.online;
   drop(s);
@@ -146,7 +161,22 @@ async function control(s, m) {
     $('screen').replaceChildren(...Array.from({ length: n }, (_, i) => new Option(`Monitor ${i + 1}`, i, false, i === m.current)));
   } else if (m.t === 'pong') { s.ctlMs = Math.round(performance.now() - m.at); s.pingAt = 0; }
   else if (m.t === 'clip' && typeof m.s === 'string') call('clip-write', m.s);
-  else if (m.t === 'bye') {
+  else if (m.t === 'auth' && !s.up) {
+    s.auth = true;
+    clearTimeout(s.limit);
+    const text = accessText(String(m.nonce), s.sid, s.pc.remoteDescription.sdp, s.pc.localDescription.sdp);
+    const proof = await call('device-sign', text);
+    if (!s.dead) tell({ t: 'id', ...proof });
+  } else if (m.t === 'pin' && !s.up) {
+    overlay(m.wrong ? 'Senha errada, tente de novo' : 'Este PC ainda não foi aprovado',
+      'Digite a senha de 6 números que apareceu na tela do outro computador. É só na primeira vez.');
+    $('pin').hidden = false;
+    $('pin-in').value = '';
+    $('pin-in').focus();
+  } else if (m.t === 'no') {
+    ended = true; drop(s);
+    overlay(...(REFUSED[m.why] || REFUSED.refused), 'Tentar de novo');
+  } else if (m.t === 'bye') {
     ended = true; drop(s);
     overlay('Acesso encerrado', 'O outro computador encerrou a conexão.', 'Conectar de novo');
   }
@@ -294,6 +324,11 @@ document.addEventListener('pointermove', (e) => {
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => { e.preventDefault(); sendFiles([...e.dataTransfer.files]); });
 $('close').onclick = () => { ended = true; if (cur) drop(cur); window.close(); };
+$('pin').onsubmit = (e) => {
+  e.preventDefault();
+  const pin = $('pin-in').value.replace(/\D/g, '');
+  if (pin.length === 6) { tell({ t: 'pin', pin }); overlay('Conferindo a senha'); }
+};
 $('retry').onclick = () => { everConnected = false; connect(); };
 window.addEventListener('beforeunload', () => { ended = true; if (cur) drop(cur); });
 

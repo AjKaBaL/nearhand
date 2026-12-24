@@ -56,3 +56,7 @@ details { margin-top:28px; } summary { cursor:pointer; color:var(--soft); } #net
 #hide { border:0; background:none; padding:0 8px; font-size:20px; line-height:26px; margin-right:-8px; } #stop { width:100%; margin-top:10px; padding:5px; }
 #tab { width:100vw; height:100vh; padding:0; border:0; border-radius:0; background:var(--red); color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; }
 #tab i { width:8px; height:8px; border-radius:50%; background:#fff; } #tab span { font-size:18px; line-height:1; }
+#pin-in { width:150px; text-align:center; font:600 20px Consolas,monospace; } form#pin { margin-top:8px; }
+.pin output { display:block; font:600 34px/1.3 Consolas,monospace; margin:4px 0; }
+#trusted { margin-top:18px; } #t-list { list-style:none; margin:8px 0 0; padding:0; } #t-list li { display:flex; align-items:center; gap:6px; }
+#t-list span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #mine #trusted .hint { margin:6px 0 0; }
