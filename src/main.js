@@ -59,7 +59,7 @@ function publicState() {
   return {
     ...network(), code: unseal(store.code), enabled: store.enabled, ask: store.ask, always: store.always, light: store.light,
     turn: turnServer(), machines: store.machines.map(({ id, name }) => ({ id, name })),
-    trusted: store.trusted,
+    trusted: store.trusted, version: app.getVersion(),
   };
 }
 const refresh = () => home?.webContents.send('state', publicState());
@@ -83,7 +83,7 @@ const reveal = (win) => {
 };
 
 function createHome() {
-  home = makeWindow({ width: 820, height: 600, minWidth: 640, minHeight: 520, title: 'Nearhand' }, 'home.html');
+  home = makeWindow({ width: 820, height: 600, minWidth: 640, minHeight: 520, title: `Nearhand ${app.getVersion()}` }, 'home.html');
   home.webContents.on('did-finish-load', () => input.link());
   home.once('ready-to-show', () => { if (!process.argv.includes('--oculto')) reveal(home); });
   // Fechar ou minimizar deixa o PC acessível pela bandeja; "Sair" encerra de verdade.
@@ -127,7 +127,7 @@ function setHosting(name) {
     const since = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     banner.once('ready-to-show', () => { banner?.webContents.send('banner', { name, since, open: panelOpen }); banner?.showInactive(); });
   }
-  tray?.setToolTip(hosting ? `Nearhand: ${name} está neste PC` : 'Nearhand');
+  tray?.setToolTip(hosting ? `Nearhand: ${name} está neste PC` : `Nearhand ${app.getVersion()}`);
   watchClipboard();
   return input.hosting(hosting);
 }
@@ -432,7 +432,7 @@ else {
     applyAlways();
     if (!TEST) {
       tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 }));
-      tray.setToolTip('Nearhand');
+      tray.setToolTip(`Nearhand ${app.getVersion()}`);
       tray.setContextMenu(Menu.buildFromTemplate([
         { label: 'Abrir', click: () => reveal(home) },
         { label: 'Sair (este PC deixa de ser acessível)', click: () => app.quit() },

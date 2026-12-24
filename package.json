@@ -1,7 +1,7 @@
 {
   "name": "nearhand",
   "productName": "Nearhand",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Acesso remoto simples, direto e sem login",
   "author": "AjKaBaL",
   "license": "MIT",
@@ -37,10 +37,10 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "artifactName": "Nearhand-Setup.${ext}"
+      "artifactName": "Nearhand-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "Nearhand-Portable.${ext}"
+      "artifactName": "Nearhand-Portable-${version}.${ext}"
     }
   },
   "dependencies": {

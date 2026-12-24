@@ -71,6 +71,10 @@ const ok = (t) => console.log('ok  ' + t);
   const code = await a.page.textContent('#code');
   assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   ok('os dois abriram sem login');
+  const { version } = require('../package.json');
+  assert.strictEqual(await a.page.textContent('#version'), `Versão ${version}`);
+  assert.strictEqual(await a.page.title(), `Nearhand ${version}`);
+  ok(`mostra a versão ${version}`);
 
   const minimized = await b.app.evaluate(async ({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0];
@@ -195,7 +199,10 @@ const ok = (t) => console.log('ok  ' + t);
   ok(`${during.length} comandos passaram com a janela travada`);
   for (const [q, w] of [['2', 960], ['0', full]]) {
     await v.selectOption('#quality', q);
-    await until(() => v.evaluate((x) => document.getElementById('video').videoWidth === x, w), 'qualidade ' + q);
+    await until(() => v.evaluate((x) => document.getElementById('video').videoWidth === x, w), 'qualidade ' + q).catch((e) => {
+      console.log(fs.readFileSync(path.join(a.dir, 'desempenho.log'), 'utf8').split('\n').filter((l) => !/via=2/.test(l)).slice(-22).join('\n'));
+      throw e;
+    });
   }
   await v.selectOption('#quality', 'auto');
   const diag = await until(async () => fs.readFileSync(path.join(a.dir, 'desempenho.log'), 'utf8').split('\n').find((l) => /ctl=\d/.test(l)), 'registro');
@@ -252,7 +259,8 @@ const ok = (t) => console.log('ok  ' + t);
     window.__captures = 0;
     m.getUserMedia = (o) => { window.__captures++; return real(o); };
   });
-  const captures = 0;
+  const restarts = () => (fs.readFileSync(path.join(a.dir, 'desempenho.log'), 'utf8').match(/imagem presa|captura reiniciada/g) || []).length;
+  const before = restarts();
   const x = await enter();
   const pin2 = await pinOf(a);
   for (let i = 0; i < 3; i++) {
@@ -264,9 +272,11 @@ const ok = (t) => console.log('ok  ' + t);
   await until(async () => /bloqueados/.test(await x.textContent('#o-title')), 'estranho bloqueado');
   // Ao fechar, o navegador deixa um quadro vazio de 2x2; a tela de casa não pode ter chegado nem sido capturada.
   assert(await x.evaluate(() => document.getElementById('video').videoWidth) <= 2, 'estranho viu a tela');
-  assert.strictEqual(await a.page.evaluate(() => window.__captures), captures, 'a tela foi capturada para o estranho');
+  // Quem já está conectado pode ter a captura refeita (fica no registro); qualquer outra seria do estranho.
+  await new Promise((r) => setTimeout(r, 300));
+  assert.strictEqual(await a.page.evaluate(() => window.__captures), restarts() - before, 'a tela foi capturada para o estranho');
   assert(await v.isHidden('#overlay'), 'o estranho derrubou a sessão de quem já estava');
-  ok('estranho com o código: 3 erros, bloqueado, não vê a tela e não derruba quem está usando');
+  ok(`estranho com o código: 3 erros, bloqueado, não vê a tela e não derruba quem está usando (capturas refeitas: ${restarts() - before})`);
   const forged = await a.page.evaluate(async () => {
     const id = (await window.nearhand.call('state')).trusted[0].id;
     const r = await window.nearhand.call('gate-check', { sid: 'falso', name: 'falso', pub: btoa(id), sig: 'AAAA', text: 'nearhand-acesso|x' });

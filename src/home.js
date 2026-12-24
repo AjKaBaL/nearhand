@@ -68,6 +68,8 @@ function render(s) {
   for (const k of ['enabled', 'ask', 'always', 'light']) $(k).checked = s[k];
   $('list').replaceChildren(...s.machines.map(machineRow));
   $('empty').hidden = s.machines.length > 0;
+  document.title = `Nearhand ${s.version}`;
+  $('version').textContent = `Versão ${s.version}`;
   $('t-count').textContent = `PCs aprovados (${s.trusted.length})`;
   $('t-list').replaceChildren(...s.trusted.map(trustedRow));
   if (!$('net').open) {
