@@ -1,0 +1,9 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob: mediastream:; connect-src ws: wss:"><title>Perto</title><link rel="stylesheet" href="style.css"></head>
+<body class="viewer">
+<header><strong id="name"></strong>
+  <div id="tools" hidden><select id="screen" aria-label="Monitor" hidden></select><button id="send">Enviar arquivo</button><button id="receive">Receber arquivo</button><button id="full">Tela cheia</button></div>
+  <button id="close">Encerrar</button><input type="file" id="picker" multiple hidden></header>
+<video id="video" autoplay muted playsinline tabindex="0"></video>
+<div id="overlay" role="status"><h1 id="o-title"></h1><p id="o-detail"></p><button id="retry" class="primary" hidden></button></div>
+<p id="toast" role="status" hidden></p>
+<script src="bundle/viewer.js"></script></body></html>

@@ -1,0 +1,53 @@
+# Perto
+
+Simple remote access for Windows. No login, no account, no server of your own.
+
+Each PC has a 12-character access code. Type it once on the other PC and the computer is saved; after that it is one click. The interface is in Brazilian Portuguese.
+
+## Features
+
+- Screen viewing with mouse and keyboard control
+- Saved computers, with codes encrypted by Windows
+- Text clipboard and file transfer in both directions
+- Monitor switching and full screen
+- Automatic reconnection
+- A visible notice on the PC being accessed, with a button to end the session
+
+## Use
+
+Download from Releases:
+
+- `Perto-Instalador.exe`: installs for the current user. Best for the PC you want to reach.
+- `Perto-Portatil.exe`: runs without installing. Best for the PC you connect from.
+
+The files are not code-signed, so Windows may show an "unknown app" warning.
+
+The access code works like a password. Anyone who has it can control the PC. "Trocar código" replaces it and cuts off everyone who had the old one.
+
+## How it works
+
+The two PCs find each other through public Nostr relays. Messages are encrypted with a key derived from the access code (PBKDF2, AES-256-GCM), so relays only see random bytes. Screen, input and files then travel directly between the PCs over WebRTC, which is encrypted end to end.
+
+## Limits
+
+- Networks that block direct connections need a TURN server, set in "Ajustes de rede".
+- The Windows lock screen and administrator (UAC) prompts cannot be controlled. Keep the remote PC on and unlocked.
+- Windows x64 only.
+
+## Build
+
+Requires Node.js 24 or similar.
+
+```
+npm install
+node node_modules/electron/install.js
+npm start
+npm test
+npm run dist
+```
+
+`npm test` runs two isolated copies off-screen and connects them. It simulates mouse, keyboard and clipboard, so your PC is not disturbed. Installers are written to `out/`.
+
+## Credits
+
+A personal project by AjKaBaL, shared to help anyone with a similar idea.

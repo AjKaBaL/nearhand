@@ -1,0 +1,36 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob: mediastream:; connect-src ws: wss:"><title>Perto</title><link rel="stylesheet" href="style.css"></head>
+<body class="home">
+<section id="mine">
+  <h1>Este computador</h1>
+  <p id="status" data-s="connecting" role="status">Preparando a conexão</p>
+  <p class="label">Código de acesso</p>
+  <output id="code"></output>
+  <div class="row"><button id="copy">Copiar</button><button id="renew" class="quiet">Trocar código</button></div>
+  <p class="hint">Quem tiver este código controla o PC. Trocar o código corta o acesso de todos.</p>
+  <div class="options">
+    <label><input type="checkbox" id="enabled"> Permitir acesso a este PC</label>
+    <label><input type="checkbox" id="always"> Iniciar com o Windows e não deixar dormir</label>
+    <label><input type="checkbox" id="ask"> Perguntar antes de cada acesso</label>
+  </div>
+</section>
+<main>
+  <h1>Acessar outro computador</h1>
+  <form id="form">
+    <label for="target" class="label">Código do outro PC</label>
+    <div class="row"><input id="target" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"><button class="primary">Conectar</button></div>
+    <label class="check"><input type="checkbox" id="save" checked> Salvar este computador</label>
+    <p id="error" role="alert"></p>
+  </form>
+  <h2>Meus computadores</h2>
+  <ul id="list"></ul>
+  <p id="empty" class="hint">Conecte uma vez com o código e o computador aparece aqui. Depois é só clicar no nome.</p>
+  <details id="net"><summary>Ajustes de rede</summary>
+    <form id="net-form">
+      <p class="hint">Deixe vazio. Só é preciso se a rede bloquear a conexão direta e você tiver um servidor TURN.</p>
+      <input id="t-url" placeholder="turns:servidor:443?transport=tcp" aria-label="Endereço TURN">
+      <div class="row"><input id="t-user" placeholder="Usuário" aria-label="Usuário TURN"><input id="t-pass" type="password" placeholder="Senha" aria-label="Senha TURN"></div>
+      <div class="row"><button>Salvar</button><span id="t-msg" class="hint" role="status"></span></div>
+    </form>
+  </details>
+</main>
+<script src="bundle/home.js"></script></body></html>

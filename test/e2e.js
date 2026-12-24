@@ -1,0 +1,167 @@
+// Abre dois Pertos isolados, fora da tela, e conecta um no outro de verdade.
+// Mouse, teclado e clipboard são simulados: o PC de quem roda o teste não é tocado.
+//   node test/e2e.js            usa um relay local
+//   node test/e2e.js --internet usa os relays públicos
+const { _electron } = require('playwright-core');
+const { WebSocketServer } = require('ws');
+const assert = require('node:assert');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const internet = process.argv.includes('--internet');
+const packaged = process.argv.slice(2).find((a) => a.endsWith('.exe'));
+const root = path.join(__dirname, '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perto-'));
+const apps = [];
+
+function relay() {
+  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  const subs = new Map();
+  wss.on('connection', (ws) => {
+    ws.on('message', (d) => {
+      const m = JSON.parse(d);
+      if (m[0] === 'REQ') { subs.set(ws, { id: m[1], topics: m[2]['#x'] }); ws.send(JSON.stringify(['EOSE', m[1]])); }
+      if (m[0] === 'EVENT') {
+        const raw = Buffer.from(m[1].content, 'base64').toString('latin1');
+        assert(!/"sdp"|candidate:|"offer"|"answer"|"sid"/.test(raw + m[1].content), 'conteúdo legível no relay');
+        for (const [c, s] of subs) if (s.topics.includes(m[1].tags[0][1])) c.send(JSON.stringify(['EVENT', s.id, m[1]]));
+      }
+    });
+    ws.on('close', () => subs.delete(ws));
+  });
+  return wss;
+}
+
+async function launch(name, env = {}) {
+  const dir = path.join(tmp, name);
+  fs.mkdirSync(dir, { recursive: true });
+  const app = await _electron.launch({
+    ...(packaged ? { executablePath: path.resolve(packaged), args: [] } : { executablePath: require('electron'), args: [root] }),
+    env: { ...process.env, PERTO_TEST_DIR: dir, ...env },
+  });
+  apps.push(app);
+  const page = await app.firstWindow();
+  page.on('console', (m) => { if (m.type() === 'error') console.log(`  [${name}]`, m.text()); });
+  page.on('pageerror', (e) => console.log(`  [${name}]`, e.message));
+  await page.waitForSelector('#status[data-s=ready]', { timeout: 30000 });
+  return { app, page, dir };
+}
+async function until(fn, what, ms = 20000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn().catch(() => null);
+    if (v) return v;
+    if (Date.now() > end) throw new Error('não aconteceu: ' + what);
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+const ok = (t) => console.log('ok  ' + t);
+
+(async () => {
+  const wss = internet ? null : relay();
+  if (wss) await new Promise((r) => wss.once('listening', r));
+  const env = internet ? {} : { PERTO_RELAYS: `ws://127.0.0.1:${wss.address().port}` };
+  const big = path.join(tmp, 'foto grande.bin');
+  fs.writeFileSync(big, crypto.randomBytes(9 * 1024 * 1024 + 123));
+  const a = await launch('casa', { ...env, PERTO_TEST_FILE: big });
+  const b = await launch('trabalho', env);
+  const code = await a.page.textContent('#code');
+  assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  ok('os dois abriram sem login');
+
+  await b.page.fill('#target', 'ABCD');
+  await b.page.click('#form .primary');
+  assert.match(await b.page.textContent('#error'), /12 letras/);
+  ok('código incompleto é recusado com explicação');
+
+  const t0 = Date.now();
+  let [v] = await Promise.all([b.app.waitForEvent('window'), (async () => {
+    await b.page.fill('#target', code.toLowerCase()); await b.page.click('#form .primary');
+  })()]);
+  v.on('pageerror', (e) => console.log('  [viewer]', e.message));
+  await v.waitForSelector('#overlay', { state: 'hidden', timeout: 20000 });
+  ok(`conectou em ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  const size = await until(() => v.evaluate(() => {
+    const e = document.getElementById('video');
+    return e.videoWidth && e.currentTime > 0 ? [e.videoWidth, e.videoHeight] : null;
+  }), 'imagem da tela');
+  ok(`tela chegando em ${size.join('x')}`);
+  if (process.env.SHOTS) {
+    await a.page.screenshot({ path: path.join(process.env.SHOTS, 'casa.png') });
+    await b.page.screenshot({ path: path.join(process.env.SHOTS, 'trabalho.png') });
+  }
+
+  const inputs = () => a.app.evaluate(() => global.__perto.input.log);
+  const box = await v.locator('#video').boundingBox();
+  await v.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await v.mouse.down(); await v.mouse.up();
+  await v.mouse.wheel(0, 100);
+  await v.keyboard.press('KeyA'); await v.keyboard.press('ArrowUp');
+  await v.keyboard.down('ShiftLeft');
+  let log = await until(async () => { const l = await inputs(); return l.some((x) => x.key?.[0] === 'ShiftLeft') && l; }, 'teclado');
+  const center = log.find((x) => x.mouse?.[3] === 0xc001).mouse;
+  assert(Math.abs(center[0] - 32768) < 200 && Math.abs(center[1] - 32768) < 200, 'centro: ' + center);
+  assert(log.some((x) => x.mouse?.[3] === 0x02) && log.some((x) => x.mouse?.[3] === 0x04), 'clique');
+  assert(log.some((x) => x.mouse?.[3] === 0x800 && x.mouse[2] < 0), 'rolagem');
+  assert(log.some((x) => x.key?.[0] === 'KeyA' && x.key[1]) && log.some((x) => x.key?.[0] === 'ArrowUp'), 'teclas');
+  ok('mouse, rolagem e teclado chegam no lugar certo');
+
+  await b.app.evaluate(() => { global.__perto.fake.text = 'copiado no trabalho ção'; });
+  await until(() => a.app.evaluate(() => global.__perto.fake.text === 'copiado no trabalho ção'), 'clipboard ida');
+  await a.app.evaluate(() => { global.__perto.fake.text = 'copiado em casa'; });
+  await until(() => b.app.evaluate(() => global.__perto.fake.text === 'copiado em casa'), 'clipboard volta');
+  ok('copiar e colar nos dois sentidos');
+
+  const same = (p) => fs.existsSync(p) && fs.readFileSync(p).equals(fs.readFileSync(big));
+  await v.setInputFiles('#picker', big);
+  await until(async () => same(path.join(a.dir, 'Downloads', 'foto grande.bin')), 'arquivo enviado');
+  await v.click('#receive');
+  await until(async () => same(path.join(b.dir, 'Downloads', 'foto grande.bin')), 'arquivo recebido');
+  ok('arquivo de 9 MB idêntico nos dois sentidos');
+
+  assert.strictEqual(await b.page.locator('.machine').count(), 1);
+  const saved = fs.readFileSync(path.join(b.dir, 'perto.json'), 'utf8');
+  assert(!saved.includes(code.replaceAll('-', '')), 'código salvo sem cifra');
+  ok('computador salvo sozinho, com o código cifrado');
+
+  await b.page.click('text=Renomear');
+  await b.page.fill('#list input', 'PC de casa');
+  await b.page.keyboard.press('Enter');
+  await until(async () => (await b.page.textContent('.machine')) === 'PC de casa', 'renomear');
+  ok('renomear');
+
+  // queda: a conexão some sem aviso e precisa voltar sozinha
+  await a.page.reload();
+  await v.waitForSelector('#overlay:not([hidden])', { timeout: 30000 });
+  await v.waitForSelector('#overlay', { state: 'hidden', timeout: 20000 });
+  log = await inputs();
+  assert(log.some((x) => x.key?.[0] === 'ShiftLeft' && !x.key[1]), 'Shift ficou preso');
+  ok('queda: reconecta sozinho e não deixa tecla presa');
+
+  await v.close().catch(() => {});
+  await a.page.waitForSelector('#status[data-s=ready]');
+  [v] = await Promise.all([b.app.waitForEvent('window'), b.page.click('.machine')]);
+  await v.waitForSelector('#overlay', { state: 'hidden', timeout: 20000 });
+  ok('um clique no computador salvo conecta');
+
+  const bannerPage = await until(async () => a.app.windows().find((w) => w.url().endsWith('banner.html')), 'aviso');
+  await until(async () => /está usando este PC/.test(await bannerPage.textContent('#who')), 'texto do aviso');
+  await bannerPage.click('#stop').catch(() => {});
+  await until(async () => (await v.textContent('#o-title')) === 'Acesso encerrado', 'encerrar pelo aviso');
+  ok('o PC acessado vê o aviso e pode encerrar');
+
+  await a.page.click('#renew'); await a.page.click('#renew');
+  await until(async () => (await a.page.textContent('#code')) !== code, 'código novo');
+  await a.page.waitForSelector('#status[data-s=ready]');
+  await v.click('#retry');
+  await until(async () => (await v.textContent('#o-title')) === 'Computador não encontrado', 'código antigo recusado', 40000);
+  ok('trocar o código corta o acesso antigo');
+  console.log('\nTudo passou.');
+})().catch((e) => { console.error('\nFALHOU:', e); process.exitCode = 1; }).finally(async () => {
+  for (const a of apps) await a.evaluate(({ app }) => app.exit(0)).catch(() => {});
+  await new Promise((r) => setTimeout(r, 800));
+  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log('sobrou ' + tmp); }
+  process.exit();
+});

@@ -1,0 +1,57 @@
+{
+  "name": "perto",
+  "productName": "Perto",
+  "version": "1.0.0",
+  "description": "Acesso remoto simples, direto e sem login",
+  "author": "AjKaBaL",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "build": "esbuild src/home.js src/viewer.js --bundle --format=iife --outdir=src/bundle --log-level=warning",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node test/e2e.js",
+    "dist": "npm run build && electron-builder --win"
+  },
+  "build": {
+    "appId": "io.github.ajkabal.perto",
+    "npmRebuild": false,
+    "directories": {
+      "output": "out"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**",
+      "node_modules/@koromix/**"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "src/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Perto-Instalador.${ext}"
+    },
+    "portable": {
+      "artifactName": "Perto-Portatil.${ext}"
+    }
+  },
+  "dependencies": {
+    "koffi": "^3.5.1"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "nostr-tools": "^2.26.1",
+    "playwright-core": "^1.66.1",
+    "ws": "^8.23.4"
+  }
+}
