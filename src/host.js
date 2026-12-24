@@ -2,7 +2,7 @@
 import { Signal, deriveKeys, gathered, fitsMessage } from './signal.js';
 import { FileLink } from './files.js';
 
-const { call, send, on } = window.nearhand;
+const { call, send, input, on } = window.nearhand;
 
 // alta, média, leve
 const QUALITY = [{ w: 1920, fps: 30, rate: 6000000 }, { w: 1280, fps: 15, rate: 2000000 }, { w: 960, fps: 10, rate: 900000 }];
@@ -88,7 +88,7 @@ export class Host {
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') clearTimeout(s.timer);
       if (['failed', 'closed'].includes(pc.connectionState)) this.#end(s);
-      if (pc.connectionState === 'disconnected') send('input', { t: 'up' });
+      if (pc.connectionState === 'disconnected') input({ t: 'up' });
     };
     pc.ondatachannel = ({ channel }) => {
       if (channel.label === 'ctl') {
@@ -175,11 +175,11 @@ export class Host {
       if (m.n && m.n < s.seq) return; // posição velha que chegou depois
       s.seq = m.n || 0;
       s.moves = (s.moves || 0) + 1;
-      send('input', m);
+      input(m);
     } else if (['b', 'w', 'k', 'up'].includes(m.t)) {
       if (m.n) s.seq = m.n;
       s.keys = (s.keys || 0) + 1;
-      send('input', m);
+      input(m);
     } else if (m.t === 'ping') s.ctl.send(JSON.stringify({ t: 'pong', at: m.at }));
     else if (m.t === 'quality' && QUALITY[m.level]) { s.level = m.level; await this.#quality(s); }
     else if (m.t === 'stat') {
@@ -223,6 +223,7 @@ export class Host {
     s.pc?.close();
     if (this.active === s) {
       this.active = null;
+      input({ t: 'up' });
       call('hosting', null);
       this.onStatus(this.signal ? (this.signal.online ? 'ready' : 'connecting') : 'off');
     }

@@ -72,6 +72,17 @@ const ok = (t) => console.log('ok  ' + t);
   assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   ok('os dois abriram sem login');
 
+  const minimized = await b.app.evaluate(async ({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    w.minimize();
+    await new Promise((r) => setTimeout(r, 400));
+    const hidden = !w.isVisible();
+    w.restore(); w.showInactive();
+    return hidden;
+  });
+  assert(minimized, 'minimizar não escondeu a janela');
+  ok('minimizar manda para a bandeja');
+
   const bg = () => b.page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   assert.strictEqual(await bg(), 'rgb(22, 26, 24)');
   await b.page.check('#light');
@@ -106,8 +117,16 @@ const ok = (t) => console.log('ok  ' + t);
   await v.evaluate(() => { window.requestAnimationFrame = () => 0; });
   const box = await v.locator('#video').boundingBox();
   for (let i = 1; i <= 5; i++) { await v.mouse.move(box.x + i * 60, box.y + 100); await new Promise((r) => setTimeout(r, 60)); }
-  await until(async () => (await inputs()).filter((x) => x.mouse?.[3] === 0xc001).length >= 5, 'mouse sem quadros');
-  ok('o mouse não depende do desenho da tela');
+  // Movimentos muito próximos podem virar um só; o que não pode faltar é a posição final.
+  const goal = Math.round(((300 / box.width) * 65536));
+  const moves = await until(async () => {
+    const l = (await inputs()).filter((x) => x.mouse?.[3] === 0xc001);
+    return l.length >= 2 && Math.abs(l.at(-1).mouse[0] - goal) < 400 && l;
+  }, 'posição final do mouse sem quadros', 8000).catch(async (e) => {
+    console.log('  recebidos', JSON.stringify((await inputs()).slice(0, 8)), 'esperado', goal);
+    throw e;
+  });
+  ok(`o mouse não depende do desenho da tela (${moves.length} de 5 movimentos)`);
   await v.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await v.mouse.down(); await v.mouse.up();
   await v.mouse.wheel(0, 100);
@@ -126,6 +145,32 @@ const ok = (t) => console.log('ok  ' + t);
     const d = screen.getPrimaryDisplay();
     return Math.min(Math.round(d.size.width * d.scaleFactor), 1920);
   });
+  const keysFrom = async (n, what) => until(async () => { const l = (await inputs()).filter((x) => x.key).map((x) => x.key.join()); return l.length >= n && l; }, what);
+  const had = (await keysFrom(0, 'teclas') || []).length;
+  await v.evaluate(() => {
+    document.getElementById('video').focus();
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'PrintScreen' }));
+  });
+  await v.selectOption('#keys', 'AltLeft+Tab');
+  assert.deepStrictEqual((await keysFrom(had + 6, 'atalhos')).slice(had),
+    ['PrintScreen,true', 'PrintScreen,false', 'AltLeft,true', 'Tab,true', 'Tab,false', 'AltLeft,false']);
+  ok('Print Screen e Alt+Tab chegam completos');
+
+  // Clicar numa janela do Nearhand segura o processo principal dele. Os comandos têm de passar assim mesmo.
+  const jam = a.app.evaluate(() => {
+    const from = Date.now();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500);
+    return [from, Date.now()];
+  });
+  await new Promise((r) => setTimeout(r, 500));
+  for (let i = 1; i <= 5; i++) { await v.mouse.move(box.x + i * 50, box.y + 150); await new Promise((r) => setTimeout(r, 100)); }
+  await v.mouse.down(); await v.mouse.up();
+  const [from, to] = await jam;
+  const during = await until(async () => {
+    const l = (await inputs()).filter((x) => x.mouse && x.at > from && x.at < to - 500);
+    return l.some((x) => x.mouse[3] === 0x04) && l;
+  }, 'comandos com o processo principal travado');
+  ok(`${during.length} comandos passaram com a janela travada`);
   for (const [q, w] of [['2', 960], ['0', full]]) {
     await v.selectOption('#quality', q);
     await until(() => v.evaluate((x) => document.getElementById('video').videoWidth === x, w), 'qualidade ' + q);
@@ -173,7 +218,15 @@ const ok = (t) => console.log('ok  ' + t);
   ok('um clique no computador salvo conecta');
 
   const bannerPage = await until(async () => a.app.windows().find((w) => w.url().endsWith('banner.html')), 'aviso');
-  await until(async () => /está usando este PC/.test(await bannerPage.textContent('#who')), 'texto do aviso');
+  await until(async () => (await bannerPage.textContent('#who')).length > 0, 'texto do aviso');
+  const width = () => bannerPage.evaluate(() => window.innerWidth);
+  if (process.env.SHOTS) await bannerPage.screenshot({ path: path.join(process.env.SHOTS, 'painel.png') });
+  await bannerPage.click('#hide');
+  await until(async () => (await width()) < 40 && await bannerPage.isVisible('#tab'), 'painel vira orelhinha');
+  if (process.env.SHOTS) await bannerPage.screenshot({ path: path.join(process.env.SHOTS, 'orelhinha.png') });
+  await bannerPage.click('#tab');
+  await until(async () => (await width()) > 200 && await bannerPage.isVisible('#panel'), 'orelhinha abre o painel');
+  ok('o painel recolhe para uma orelhinha e volta');
   await bannerPage.click('#stop').catch(() => {});
   await until(async () => (await v.textContent('#o-title')) === 'Acesso encerrado', 'encerrar pelo aviso');
   ok('o PC acessado vê o aviso e pode encerrar');

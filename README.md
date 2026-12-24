@@ -12,7 +12,8 @@ Each PC has a 12-character access code. Type it once on the other PC and the com
 - Monitor switching and full screen
 - Automatic reconnection
 - Dark by default, with a light mode option
-- A visible notice on the PC being accessed, with a button to end the session
+- A side panel on the PC being accessed, showing who is connected, with a button to end the session. It collapses to a small tab but never disappears
+- Minimizes to the tray
 
 ## Use
 

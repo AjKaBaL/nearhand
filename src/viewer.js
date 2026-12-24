@@ -205,14 +205,20 @@ function point(e) {
   return { x: c((e.clientX - r.left - (r.width - w) / 2) / w), y: c((e.clientY - r.top - (r.height - h) / 2) / h) };
 }
 // Não depende do desenho da tela: num PC lento o vídeo atrasa, mas o mouse continua indo.
-let pending = null; let moveTimer = null; let seq = 0;
+let pending = null; let resting = null; let moveTimer = null; let seq = 0;
 let seen = 0; // eventos que este PC captou sobre a janela, antes de qualquer envio
 for (const t of ['pointermove', 'mousedown', 'keydown']) window.addEventListener(t, () => { seen++; }, true);
 
 function flushMove() {
   moveTimer = null;
-  if (!pending || !cur?.up) return;
+  if (!cur?.up) return;
+  if (!pending) { // o mouse parou: a posição final vai pelo canal que garante a entrega
+    if (resting) tell({ t: 'm', n: ++seq, ...resting });
+    resting = null;
+    return;
+  }
   const m = { t: 'm', n: ++seq, ...pending };
+  resting = pending;
   pending = null;
   if (cur.v >= 2 && cur.move.readyState === 'open') cur.move.send(JSON.stringify(m)); else tell(m);
   moveTimer = setTimeout(flushMove, 16);
@@ -225,7 +231,7 @@ video.addEventListener('pointermove', (e) => {
 const press = (d) => (e) => {
   if (!video.videoWidth) return;
   e.preventDefault();
-  pending = null;
+  pending = resting = null;
   video.focus();
   tell({ t: 'b', n: ++seq, b: e.button, d, ...point(e) });
 };
@@ -241,8 +247,17 @@ video.addEventListener('wheel', (e) => {
 const key = (d) => (e) => {
   if (document.activeElement !== video || !cur?.up) return;
   e.preventDefault();
+  // O Windows só avisa quando o Print Screen é solto: o "apertar" precisa ser enviado junto.
+  if (e.code === 'PrintScreen') { if (!d) combo('PrintScreen'); return; }
   tell({ t: 'k', c: e.code, d });
 };
+function combo(keys) {
+  const list = keys.split('+');
+  for (const c of list) tell({ t: 'k', c, d: true });
+  for (const c of list.reverse()) tell({ t: 'k', c, d: false });
+}
+// Atalhos que o Windows deste PC não deixa passar.
+$('keys').onchange = (e) => { const k = e.target.value; e.target.value = ''; video.focus(); combo(k); };
 window.addEventListener('keydown', key(true));
 window.addEventListener('keyup', key(false));
 video.addEventListener('blur', () => tell({ t: 'up' }));

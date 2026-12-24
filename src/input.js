@@ -1,5 +1,4 @@
 // Mouse e teclado no Windows via SendInput. Tudo que chega da rede é validado aqui.
-const { screen } = require('electron');
 
 // KeyboardEvent.code -> scancode (0xE0xx = tecla estendida). Usar a posição física faz o
 // layout do PC controlado valer, incluindo acentos e ABNT2.
@@ -40,13 +39,13 @@ function createInput({ dryRun }) {
   }
   const keys = new Set();
   const buttons = new Set();
-  let displayId = null;
+  let area = null; // retângulo do monitor em pixels reais
 
   function mouse(dx, dy, data, flags) {
     const b = Buffer.alloc(SIZE); // type 0 = INPUT_MOUSE
     b.writeInt32LE(dx, 8); b.writeInt32LE(dy, 12);
     b.writeInt32LE(data, 16); b.writeUInt32LE(flags, 20);
-    if (SendInput) inject(b); else log.push({ mouse: [dx, dy, data, flags] });
+    if (SendInput) inject(b); else log.push({ mouse: [dx, dy, data, flags], at: Date.now() });
   }
 
   function key(code, down) {
@@ -61,9 +60,8 @@ function createInput({ dryRun }) {
   }
 
   function moveTo(x, y) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const d = screen.getAllDisplays().find((s) => String(s.id) === displayId) || screen.getPrimaryDisplay();
-    const r = screen.dipToScreenRect(null, d.bounds);
+    if (!area || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const r = area;
     const v = metrics
       ? { x: metrics(76), y: metrics(77), w: metrics(78), h: metrics(79) }
       : { x: r.x, y: r.y, w: r.width, h: r.height };
@@ -84,7 +82,7 @@ function createInput({ dryRun }) {
   return {
     log,
     count,
-    setDisplay(id) { displayId = String(id); },
+    setDisplay(rect) { area = rect; },
     /** Solta tudo o que ficou pressionado (queda de conexão, troca de janela). */
     release() {
       for (const c of [...keys]) key(c, false);

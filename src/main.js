@@ -1,10 +1,9 @@
 const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain,
-  nativeImage, nativeTheme, powerSaveBlocker, safeStorage, screen, session } = require('electron');
+  MessageChannelMain, nativeImage, nativeTheme, powerSaveBlocker, safeStorage, screen, session, utilityProcess } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createInput } = require('./input');
 
 // Só para os testes: janelas fora da tela, sem mexer no mouse, no teclado nem no clipboard reais.
 const TEST = process.env.NEARHAND_TEST_DIR || null;
@@ -25,7 +24,7 @@ const cleanCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 const validCode = (s) => s.length === 12 && [...s].every((c) => ALPHABET.includes(c));
 
 let home; let banner; let tray; let input; let store; let blocker = null; let quitting = false;
-let hosting = false;
+let hosting = false; let displayId = null;
 const viewers = new Map(); // webContents.id -> { win, code, save, machineId, name }
 
 /* ---------- dados salvos (códigos cifrados pelo Windows) ---------- */
@@ -75,12 +74,17 @@ function makeWindow(opts, file) {
   win.loadFile(path.join(__dirname, file));
   return win;
 }
-const reveal = (win) => { if (TEST) win.showInactive(); else { win.show(); win.focus(); } };
+const reveal = (win) => {
+  if (win.isMinimized()) win.restore();
+  if (TEST) win.showInactive(); else { win.show(); win.focus(); }
+};
 
 function createHome() {
   home = makeWindow({ width: 820, height: 600, minWidth: 640, minHeight: 520, title: 'Nearhand' }, 'home.html');
+  home.webContents.on('did-finish-load', () => input.link());
   home.once('ready-to-show', () => { if (!process.argv.includes('--oculto')) reveal(home); });
-  // Fechar a janela deixa o PC acessível pela bandeja; "Sair" encerra de verdade.
+  // Fechar ou minimizar deixa o PC acessível pela bandeja; "Sair" encerra de verdade.
+  home.on('minimize', () => home.hide());
   home.on('close', (e) => { if (!quitting) { e.preventDefault(); home.hide(); } });
 }
 
@@ -93,19 +97,74 @@ function openViewer({ code, name, machineId, save }) {
   win.on('closed', () => { viewers.delete(id); watchClipboard(); });
 }
 
+/* Painel de quem está sendo controlado: encostado na direita, recolhe e deixa só uma orelhinha.
+   Sem área de arrastar: arrastar seguraria este processo (ver input-process.js). */
+let panelOpen = true;
+function panelBounds() {
+  const a = screen.getPrimaryDisplay().workArea;
+  const [width, height] = panelOpen ? [272, 138] : [22, 84];
+  return { width, height, x: a.x + a.width - width, y: a.y + a.height - 138 - 24 + (138 - height) / 2 };
+}
+function placePanel() {
+  if (!banner) return;
+  const b = panelBounds();
+  banner.setBounds(TEST ? { ...b, x: -30000, y: -30000 } : b);
+}
+
 function setHosting(name) {
   hosting = !!name;
   banner?.destroy(); banner = null;
   if (hosting) {
-    const area = screen.getPrimaryDisplay().workArea;
+    panelOpen = true; // sessão nova sempre começa aberta, para ninguém deixar de ver
     banner = makeWindow({
-      width: 380, height: 44, x: area.x + Math.round((area.width - 380) / 2), y: area.y,
-      frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, focusable: false,
+      ...panelBounds(), frame: false, thickFrame: false, roundedCorners: false, resizable: false, minimizable: false,
+      maximizable: false, alwaysOnTop: true, skipTaskbar: true, focusable: false,
     }, 'banner.html');
-    banner.once('ready-to-show', () => { banner?.webContents.send('banner', name); banner?.showInactive(); });
-  } else input.release();
+    banner.setAlwaysOnTop(true, 'screen-saver');
+    const since = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    banner.once('ready-to-show', () => { banner?.webContents.send('banner', { name, since, open: panelOpen }); banner?.showInactive(); });
+  }
   tray?.setToolTip(hosting ? `Nearhand: ${name} está neste PC` : 'Nearhand');
   watchClipboard();
+  return input.hosting(hosting);
+}
+
+/* ---------- mouse e teclado (processo separado, ver input-process.js) ---------- */
+function startInput() {
+  const simulated = !!TEST && !process.env.NEARHAND_TEST_REAL_INPUT;
+  const me = { log: [], count: { ok: 0, recusado: 0 } };
+  let child;
+  const rect = () => {
+    const d = screen.getAllDisplays().find((s) => String(s.id) === displayId) || screen.getPrimaryDisplay();
+    return screen.dipToScreenRect(null, d.bounds);
+  };
+  me.setDisplay = () => child.postMessage({ display: rect() });
+  // Só termina quando o processo confirma: um comando que chegasse antes seria descartado.
+  let id = 0; const waiting = new Map();
+  me.hosting = (on) => new Promise((done) => {
+    waiting.set(++id, done);
+    const mine = id;
+    setTimeout(() => { if (waiting.delete(mine)) done(); }, 2000);
+    child.postMessage({ on, id: mine });
+  });
+  /** Liga a página que recebe a conexão direto ao processo, sem passar por este aqui. */
+  me.link = () => {
+    if (!home || home.isDestroyed()) return;
+    const { port1, port2 } = new MessageChannelMain();
+    child.postMessage({ display: rect() }, [port1]);
+    home.webContents.postMessage('input-port', null, [port2]);
+  };
+  const start = () => {
+    child = utilityProcess.fork(path.join(__dirname, 'input-process.js'), simulated ? ['--simulado'] : [], { serviceName: 'Nearhand Input' });
+    child.on('message', (m) => {
+      if (m.ack) { waiting.get(m.ack)?.(); waiting.delete(m.ack); return; }
+      me.count = m.count; if (TEST) me.log.push(...m.log);
+    });
+    child.once('exit', () => { if (!quitting) setTimeout(() => { start(); me.link(); me.hosting(hosting); }, 300); });
+  };
+  start();
+  for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, () => { me.setDisplay(); placePanel(); });
+  return me;
 }
 
 /* ---------- área de transferência ---------- */
@@ -201,7 +260,7 @@ function registerIpc() {
     const primary = String(screen.getPrimaryDisplay().id);
     return sources.map((s) => ({ source: s.id, display: s.display_id, primary: s.display_id === primary }));
   });
-  handle('use-display', isHome, (_e, id) => input.setDisplay(id));
+  handle('use-display', isHome, (_e, id) => { displayId = String(id); input.setDisplay(); });
   handle('hosting', isHome, (_e, name) => setHosting(name ? String(name).slice(0, 60) : null));
   handle('ask', isHome, async (_e, name) => {
     if (TEST) return process.env.NEARHAND_TEST_ACCEPT !== '0';
@@ -213,7 +272,6 @@ function registerIpc() {
     });
     return r.response === 0;
   });
-  ipcMain.on('input', (e, m) => { if (isHome(e) && hosting) input.handle(m); });
   // Só números de desempenho da sessão, guardados neste PC, para descobrir a causa de lentidão.
   ipcMain.on('diag', (e, line) => {
     if (!isHome(e)) return;
@@ -222,6 +280,12 @@ function registerIpc() {
       if (fs.existsSync(f) && fs.statSync(f).size > 300000) fs.renameSync(f, f + '.antigo');
       fs.appendFileSync(f, `${new Date().toLocaleTimeString('pt-BR')} ${String(line).slice(0, 400)} | windows aceitou=${input.count.ok} recusou=${input.count.recusado}\n`);
     } catch { /* o registro nunca pode atrapalhar a sessão */ }
+  });
+  ipcMain.on('panel', (e, open) => {
+    if (!banner || e.sender !== banner.webContents) return;
+    panelOpen = !!open;
+    placePanel();
+    banner.webContents.send('panel', panelOpen);
   });
   ipcMain.on('stop-hosting', (e) => { if (banner && e.sender === banner.webContents) home.webContents.send('stop-hosting'); });
 
@@ -308,7 +372,7 @@ function applyAlways() {
 if (!TEST && !app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => home && reveal(home));
-  app.on('before-quit', () => { quitting = true; input?.release(); });
+  app.on('before-quit', () => { quitting = true; input?.hosting(false); });
   app.on('window-all-closed', () => {});
   app.whenReady().then(() => {
     const allowed = ['media', 'display-capture', 'fullscreen', 'keyboardLock'];
@@ -316,7 +380,7 @@ else {
     session.defaultSession.setPermissionCheckHandler((_w, p) => allowed.includes(p));
     loadStore();
     applyTheme();
-    input = createInput({ dryRun: !!TEST && !process.env.NEARHAND_TEST_REAL_INPUT });
+    input = startInput();
     if (TEST) global.__nearhand = { input, fake };
     registerIpc();
     createHome();
