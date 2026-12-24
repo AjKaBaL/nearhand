@@ -2,7 +2,7 @@
 import { Signal, deriveKeys, gathered, fitsMessage } from './signal.js';
 import { FileLink } from './files.js';
 
-const { call, send, on } = window.perto;
+const { call, send, on } = window.nearhand;
 
 export const fileStore = {
   begin: (name) => call('file-begin', name),

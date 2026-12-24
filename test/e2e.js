@@ -1,4 +1,4 @@
-// Abre dois Pertos isolados, fora da tela, e conecta um no outro de verdade.
+// Abre dois Nearhands isolados, fora da tela, e conecta um no outro de verdade.
 // Mouse, teclado e clipboard são simulados: o PC de quem roda o teste não é tocado.
 //   node test/e2e.js            usa um relay local
 //   node test/e2e.js --internet usa os relays públicos
@@ -13,7 +13,7 @@ const path = require('node:path');
 const internet = process.argv.includes('--internet');
 const packaged = process.argv.slice(2).find((a) => a.endsWith('.exe'));
 const root = path.join(__dirname, '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perto-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nearhand-'));
 const apps = [];
 
 function relay() {
@@ -39,7 +39,7 @@ async function launch(name, env = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const app = await _electron.launch({
     ...(packaged ? { executablePath: path.resolve(packaged), args: [] } : { executablePath: require('electron'), args: [root] }),
-    env: { ...process.env, PERTO_TEST_DIR: dir, ...env },
+    env: { ...process.env, NEARHAND_TEST_DIR: dir, ...env },
   });
   apps.push(app);
   const page = await app.firstWindow();
@@ -62,10 +62,10 @@ const ok = (t) => console.log('ok  ' + t);
 (async () => {
   const wss = internet ? null : relay();
   if (wss) await new Promise((r) => wss.once('listening', r));
-  const env = internet ? {} : { PERTO_RELAYS: `ws://127.0.0.1:${wss.address().port}` };
+  const env = internet ? {} : { NEARHAND_RELAYS: `ws://127.0.0.1:${wss.address().port}` };
   const big = path.join(tmp, 'foto grande.bin');
   fs.writeFileSync(big, crypto.randomBytes(9 * 1024 * 1024 + 123));
-  const a = await launch('casa', { ...env, PERTO_TEST_FILE: big });
+  const a = await launch('casa', { ...env, NEARHAND_TEST_FILE: big });
   const b = await launch('trabalho', env);
   const code = await a.page.textContent('#code');
   assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
@@ -93,7 +93,7 @@ const ok = (t) => console.log('ok  ' + t);
     await b.page.screenshot({ path: path.join(process.env.SHOTS, 'trabalho.png') });
   }
 
-  const inputs = () => a.app.evaluate(() => global.__perto.input.log);
+  const inputs = () => a.app.evaluate(() => global.__nearhand.input.log);
   const box = await v.locator('#video').boundingBox();
   await v.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await v.mouse.down(); await v.mouse.up();
@@ -108,10 +108,10 @@ const ok = (t) => console.log('ok  ' + t);
   assert(log.some((x) => x.key?.[0] === 'KeyA' && x.key[1]) && log.some((x) => x.key?.[0] === 'ArrowUp'), 'teclas');
   ok('mouse, rolagem e teclado chegam no lugar certo');
 
-  await b.app.evaluate(() => { global.__perto.fake.text = 'copiado no trabalho ção'; });
-  await until(() => a.app.evaluate(() => global.__perto.fake.text === 'copiado no trabalho ção'), 'clipboard ida');
-  await a.app.evaluate(() => { global.__perto.fake.text = 'copiado em casa'; });
-  await until(() => b.app.evaluate(() => global.__perto.fake.text === 'copiado em casa'), 'clipboard volta');
+  await b.app.evaluate(() => { global.__nearhand.fake.text = 'copiado no trabalho ção'; });
+  await until(() => a.app.evaluate(() => global.__nearhand.fake.text === 'copiado no trabalho ção'), 'clipboard ida');
+  await a.app.evaluate(() => { global.__nearhand.fake.text = 'copiado em casa'; });
+  await until(() => b.app.evaluate(() => global.__nearhand.fake.text === 'copiado em casa'), 'clipboard volta');
   ok('copiar e colar nos dois sentidos');
 
   const same = (p) => fs.existsSync(p) && fs.readFileSync(p).equals(fs.readFileSync(big));
@@ -122,7 +122,7 @@ const ok = (t) => console.log('ok  ' + t);
   ok('arquivo de 9 MB idêntico nos dois sentidos');
 
   assert.strictEqual(await b.page.locator('.machine').count(), 1);
-  const saved = fs.readFileSync(path.join(b.dir, 'perto.json'), 'utf8');
+  const saved = fs.readFileSync(path.join(b.dir, 'nearhand.json'), 'utf8');
   assert(!saved.includes(code.replaceAll('-', '')), 'código salvo sem cifra');
   ok('computador salvo sozinho, com o código cifrado');
 

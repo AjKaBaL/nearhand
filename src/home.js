@@ -1,6 +1,6 @@
 import { Host } from './host.js';
 
-const { call, on } = window.perto;
+const { call, on } = window.nearhand;
 const $ = (id) => document.getElementById(id);
 const pretty = (c) => c.match(/.{1,4}/g).join('-');
 let state;

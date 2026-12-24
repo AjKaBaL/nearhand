@@ -1,4 +1,4 @@
-# Perto
+# Nearhand
 
 Simple remote access for Windows. No login, no account, no server of your own.
 
@@ -17,8 +17,8 @@ Each PC has a 12-character access code. Type it once on the other PC and the com
 
 Download from Releases:
 
-- `Perto-Instalador.exe`: installs for the current user. Best for the PC you want to reach.
-- `Perto-Portatil.exe`: runs without installing. Best for the PC you connect from.
+- `Nearhand-Setup.exe`: installs for the current user. Best for the PC you want to reach.
+- `Nearhand-Portable.exe`: runs without installing. Best for the PC you connect from.
 
 The files are not code-signed, so Windows may show an "unknown app" warning.
 

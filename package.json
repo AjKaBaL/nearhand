@@ -1,7 +1,7 @@
 {
-  "name": "perto",
-  "productName": "Perto",
-  "version": "1.0.0",
+  "name": "nearhand",
+  "productName": "Nearhand",
+  "version": "1.0.1",
   "description": "Acesso remoto simples, direto e sem login",
   "author": "AjKaBaL",
   "license": "MIT",
@@ -14,7 +14,7 @@
     "dist": "npm run build && electron-builder --win"
   },
   "build": {
-    "appId": "io.github.ajkabal.perto",
+    "appId": "io.github.ajkabal.nearhand",
     "npmRebuild": false,
     "directories": {
       "output": "out"
@@ -37,10 +37,10 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "artifactName": "Perto-Instalador.${ext}"
+      "artifactName": "Nearhand-Setup.${ext}"
     },
     "portable": {
-      "artifactName": "Perto-Portatil.${ext}"
+      "artifactName": "Nearhand-Portable.${ext}"
     }
   },
   "dependencies": {

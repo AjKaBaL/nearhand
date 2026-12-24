@@ -7,13 +7,13 @@ const path = require('node:path');
 const { createInput } = require('./input');
 
 // Só para os testes: janelas fora da tela, sem mexer no mouse, no teclado nem no clipboard reais.
-const TEST = process.env.PERTO_TEST_DIR || null;
+const TEST = process.env.NEARHAND_TEST_DIR || null;
 if (TEST) app.setPath('userData', TEST);
 
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
-const RELAYS = process.env.PERTO_RELAYS ? process.env.PERTO_RELAYS.split(',') : [
+const RELAYS = process.env.NEARHAND_RELAYS ? process.env.NEARHAND_RELAYS.split(',') : [
   'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://nostr.mom',
   'wss://relay.snort.social', 'wss://offchain.pub',
 ];
@@ -29,7 +29,7 @@ let hosting = false;
 const viewers = new Map(); // webContents.id -> { win, code, save, machineId, name }
 
 /* ---------- dados salvos (códigos cifrados pelo Windows) ---------- */
-const storeFile = () => path.join(app.getPath('userData'), 'perto.json');
+const storeFile = () => path.join(app.getPath('userData'), 'nearhand.json');
 const seal = (s) => safeStorage.encryptString(s).toString('base64');
 const unseal = (s) => safeStorage.decryptString(Buffer.from(s, 'base64'));
 
@@ -78,7 +78,7 @@ function makeWindow(opts, file) {
 const reveal = (win) => { if (TEST) win.showInactive(); else { win.show(); win.focus(); } };
 
 function createHome() {
-  home = makeWindow({ width: 820, height: 600, minWidth: 640, minHeight: 520, title: 'Perto' }, 'home.html');
+  home = makeWindow({ width: 820, height: 600, minWidth: 640, minHeight: 520, title: 'Nearhand' }, 'home.html');
   home.once('ready-to-show', () => { if (!process.argv.includes('--oculto')) reveal(home); });
   // Fechar a janela deixa o PC acessível pela bandeja; "Sair" encerra de verdade.
   home.on('close', (e) => { if (!quitting) { e.preventDefault(); home.hide(); } });
@@ -104,7 +104,7 @@ function setHosting(name) {
     }, 'banner.html');
     banner.once('ready-to-show', () => { banner?.webContents.send('banner', name); banner?.showInactive(); });
   } else input.release();
-  tray?.setToolTip(hosting ? `Perto: ${name} está neste PC` : 'Perto');
+  tray?.setToolTip(hosting ? `Nearhand: ${name} está neste PC` : 'Nearhand');
   watchClipboard();
 }
 
@@ -204,9 +204,9 @@ function registerIpc() {
   handle('use-display', isHome, (_e, id) => input.setDisplay(id));
   handle('hosting', isHome, (_e, name) => setHosting(name ? String(name).slice(0, 60) : null));
   handle('ask', isHome, async (_e, name) => {
-    if (TEST) return process.env.PERTO_TEST_ACCEPT !== '0';
+    if (TEST) return process.env.NEARHAND_TEST_ACCEPT !== '0';
     const r = await dialog.showMessageBox({
-      type: 'question', title: 'Perto', buttons: ['Permitir', 'Recusar'], defaultId: 1, cancelId: 1, noLink: true,
+      type: 'question', title: 'Nearhand', buttons: ['Permitir', 'Recusar'], defaultId: 1, cancelId: 1, noLink: true,
       message: `${String(name).slice(0, 60)} quer acessar este computador`,
       detail: 'A pessoa vai ver a sua tela e usar o mouse e o teclado. Permita só se você conhece quem está pedindo.',
       signal: AbortSignal.timeout(60000),
@@ -263,7 +263,7 @@ function registerIpc() {
   });
   // "Receber arquivo": a janela de escolha abre no PC acessado e quem controla escolhe por ela.
   handle('file-pick', isHome, async (e) => {
-    const files = process.env.PERTO_TEST_FILE ? [process.env.PERTO_TEST_FILE]
+    const files = process.env.NEARHAND_TEST_FILE ? [process.env.NEARHAND_TEST_FILE]
       : (await dialog.showOpenDialog({ title: 'Escolha o que enviar para quem está acessando', properties: ['openFile', 'multiSelections'] })).filePaths;
     return Promise.all(files.map(async (p) => {
       const id = crypto.randomUUID();
@@ -304,13 +304,13 @@ else {
     session.defaultSession.setPermissionCheckHandler((_w, p) => allowed.includes(p));
     loadStore();
     input = createInput({ dryRun: !!TEST });
-    if (TEST) global.__perto = { input, fake };
+    if (TEST) global.__nearhand = { input, fake };
     registerIpc();
     createHome();
     applyAlways();
     if (!TEST) {
       tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 }));
-      tray.setToolTip('Perto');
+      tray.setToolTip('Nearhand');
       tray.setContextMenu(Menu.buildFromTemplate([
         { label: 'Abrir', click: () => reveal(home) },
         { label: 'Sair (este PC deixa de ser acessível)', click: () => app.quit() },

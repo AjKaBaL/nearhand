@@ -2,7 +2,7 @@
 import { Signal, deriveKeys, gathered, fitsMessage } from './signal.js';
 import { FileLink } from './files.js';
 
-const { call, on } = window.perto;
+const { call, on } = window.nearhand;
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const store = {
@@ -110,7 +110,7 @@ function giveUp(s) {
   }
   ended = true;
   if (!net) overlay('Sem acesso à internet', 'Não consegui falar com nenhum ponto de encontro. Confira a rede.', 'Tentar de novo');
-  else if (!found) overlay('Computador não encontrado', 'Veja se ele está ligado, com o Perto aberto e o acesso ativado, e se o código não mudou.', 'Tentar de novo');
+  else if (!found) overlay('Computador não encontrado', 'Veja se ele está ligado, com o Nearhand aberto e o acesso ativado, e se o código não mudou.', 'Tentar de novo');
   else {
     overlay('A rede impediu a conexão direta', direct
       ? 'Os dois PCs se encontraram, mas um firewall ou roteador bloqueou o caminho. Um servidor TURN em Ajustes de rede resolve.'

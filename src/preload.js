@@ -6,7 +6,7 @@ const CALLS = ['state', 'set', 'set-turn', 'new-code', 'copy', 'connect', 'open-
 const SENDS = ['input', 'stop-hosting'];
 const EVENTS = ['state', 'clip', 'banner', 'stop-hosting'];
 
-contextBridge.exposeInMainWorld('perto', {
+contextBridge.exposeInMainWorld('nearhand', {
   call: (name, ...args) => {
     if (!CALLS.includes(name)) throw new Error(name);
     return ipcRenderer.invoke(name, ...args);

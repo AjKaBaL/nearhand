@@ -13,7 +13,7 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export async function deriveKeys(code) {
   const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('perto/v1'), iterations: 600000 }, base, 512);
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('nearhand/v1'), iterations: 600000 }, base, 512);
   return {
     key: await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']),
     topic: hex(bits.slice(32)),
@@ -41,7 +41,7 @@ export class Signal {
     let alive = true;
     let beat;
     const subscribe = () => ws.send(JSON.stringify(
-      ['REQ', 'perto', { kinds: [KIND], '#x': [this.keys.topic], limit: 0 }]));
+      ['REQ', 'nearhand', { kinds: [KIND], '#x': [this.keys.topic], limit: 0 }]));
     ws.onopen = () => {
       delay = 1000;
       subscribe();
