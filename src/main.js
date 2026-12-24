@@ -214,6 +214,15 @@ function registerIpc() {
     return r.response === 0;
   });
   ipcMain.on('input', (e, m) => { if (isHome(e) && hosting) input.handle(m); });
+  // Só números de desempenho da sessão, guardados neste PC, para descobrir a causa de lentidão.
+  ipcMain.on('diag', (e, line) => {
+    if (!isHome(e)) return;
+    const f = path.join(app.getPath('userData'), 'desempenho.log');
+    try {
+      if (fs.existsSync(f) && fs.statSync(f).size > 300000) fs.renameSync(f, f + '.antigo');
+      fs.appendFileSync(f, `${new Date().toLocaleTimeString('pt-BR')} ${String(line).slice(0, 400)} | windows aceitou=${input.count.ok} recusou=${input.count.recusado}\n`);
+    } catch { /* o registro nunca pode atrapalhar a sessão */ }
+  });
   ipcMain.on('stop-hosting', (e) => { if (banner && e.sender === banner.webContents) home.webContents.send('stop-hosting'); });
 
   // este PC acessando outro
@@ -307,7 +316,7 @@ else {
     session.defaultSession.setPermissionCheckHandler((_w, p) => allowed.includes(p));
     loadStore();
     applyTheme();
-    input = createInput({ dryRun: !!TEST });
+    input = createInput({ dryRun: !!TEST && !process.env.NEARHAND_TEST_REAL_INPUT });
     if (TEST) global.__nearhand = { input, fake };
     registerIpc();
     createHome();

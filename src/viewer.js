@@ -30,7 +30,7 @@ const tell = (m) => { if (cur?.ctl.readyState === 'open') cur.ctl.send(JSON.stri
 
 function drop(s) {
   s.dead = true;
-  clearInterval(s.resend); clearTimeout(s.limit); clearTimeout(s.lost);
+  clearInterval(s.stats); clearInterval(s.resend); clearTimeout(s.limit); clearTimeout(s.lost);
   s.signal?.close();
   s.pc.close();
   if (cur === s) cur = null;
@@ -47,6 +47,8 @@ async function connect() {
   cur = s;
   pc.addTransceiver('video', { direction: 'recvonly' });
   s.ctl = pc.createDataChannel('ctl');
+  // Só a posição mais nova do mouse importa: neste canal nada fica na fila esperando reenvio.
+  s.move = pc.createDataChannel('move', { ordered: false, maxRetransmits: 0 });
   s.files = new FileLink(pc.createDataChannel('file'), {
     accept: () => wantFiles > 0, store, onProgress: toast,
   });
@@ -135,16 +137,64 @@ async function control(s, m) {
       $('tools').hidden = false;
       overlay(null);
       video.focus();
+      s.v = Number(m.v) || 1;
+      if (s.v >= 2) { setQuality(s); watchSpeed(s); }
+      $('quality').hidden = s.v < 2;
     }
     const n = Math.min(Number(m.screens) || 1, 16);
     $('screen').hidden = n < 2;
     $('screen').replaceChildren(...Array.from({ length: n }, (_, i) => new Option(`Monitor ${i + 1}`, i, false, i === m.current)));
-  } else if (m.t === 'clip' && typeof m.s === 'string') call('clip-write', m.s);
+  } else if (m.t === 'pong') { s.ctlMs = Math.round(performance.now() - m.at); s.pingAt = 0; }
+  else if (m.t === 'clip' && typeof m.s === 'string') call('clip-write', m.s);
   else if (m.t === 'bye') {
     ended = true; drop(s);
     overlay('Acesso encerrado', 'O outro computador encerrou a conexão.', 'Conectar de novo');
   }
 }
+
+/* ---------- qualidade: alivia sozinha quando este PC ou a rede não acompanha ---------- */
+let level = navigator.hardwareConcurrency <= 4 ? 1 : 0; // 0 alta, 1 média, 2 leve
+function setQuality(s) {
+  const pick = $('quality').value;
+  s.level = pick === 'auto' ? level : Number(pick);
+  tell({ t: 'quality', level: s.level });
+}
+function watchSpeed(s) {
+  let old = null; let slow = 0; let last = performance.now();
+  s.stats = setInterval(async () => {
+    const now = performance.now();
+    const lag = Math.max(0, now - last - 2000); // quanto a janela atrasou para rodar este relógio
+    last = now;
+    // Comando sem resposta por muito tempo com a janela viva: a fila travou, abre outra conexão.
+    if (s.pingAt && now - s.pingAt > 9000 && lag < 1000) return lost(s);
+    if (!s.pingAt) { s.pingAt = now; tell({ t: 'ping', at: now }); }
+    const all = [...(await s.pc.getStats()).values()];
+    const v = all.find((x) => x.type === 'inbound-rtp' && x.kind === 'video');
+    const net = all.find((x) => x.type === 'candidate-pair' && x.nominated && x.state === 'succeeded');
+    if (!v || s.dead) return;
+    const d = (k) => (v[k] || 0) - (old?.[k] || 0);
+    const frames = d('framesDecoded');
+    const st = {
+      lag: Math.round(lag), fps: Math.round(frames / 2),
+      dec: frames ? Math.round((d('totalDecodeTime') / frames) * 1000) : 0,
+      drop: d('framesDropped'), lost: d('packetsLost'), kbps: Math.round((d('bytesReceived') * 8) / 2000),
+      rtt: Math.round((net?.currentRoundTripTime || 0) * 1000), ctl: s.ctlMs ?? -1, fila: s.ctl.bufferedAmount,
+      w: v.frameWidth || 0, level: s.level, viu: seen, foco: document.activeElement === video ? 1 : 0, cores: navigator.hardwareConcurrency,
+    };
+    old = v;
+    // Vai pelos dois canais: se só um chegar, o registro mostra qual está preso.
+    if (s.move.readyState === 'open') s.move.send(JSON.stringify({ t: 'stat', via: 1, ...st }));
+    tell({ t: 'stat', via: 2, ...st });
+    $('stat').textContent = `${st.fps} fps, ${st.rtt} ms`;
+    const heavy = st.lag > 200 || st.dec > 50 || st.ctl > 1500 || (frames > 6 && st.drop > frames * 0.4);
+    slow = heavy ? slow + 1 : 0;
+    if (slow >= 2 && $('quality').value === 'auto' && level < 2) {
+      level++; slow = 0; setQuality(s);
+      toast('Imagem mais leve, para este PC acompanhar melhor');
+    }
+  }, 2000);
+}
+$('quality').onchange = () => { if (cur?.up) setQuality(cur); video.focus(); };
 
 /* ---------- mouse e teclado ---------- */
 function point(e) {
@@ -154,18 +204,30 @@ function point(e) {
   const c = (v) => Math.min(Math.max(v, 0), 1);
   return { x: c((e.clientX - r.left - (r.width - w) / 2) / w), y: c((e.clientY - r.top - (r.height - h) / 2) / h) };
 }
-let pending = null;
+// Não depende do desenho da tela: num PC lento o vídeo atrasa, mas o mouse continua indo.
+let pending = null; let moveTimer = null; let seq = 0;
+let seen = 0; // eventos que este PC captou sobre a janela, antes de qualquer envio
+for (const t of ['pointermove', 'mousedown', 'keydown']) window.addEventListener(t, () => { seen++; }, true);
+
+function flushMove() {
+  moveTimer = null;
+  if (!pending || !cur?.up) return;
+  const m = { t: 'm', n: ++seq, ...pending };
+  pending = null;
+  if (cur.v >= 2 && cur.move.readyState === 'open') cur.move.send(JSON.stringify(m)); else tell(m);
+  moveTimer = setTimeout(flushMove, 16);
+}
 video.addEventListener('pointermove', (e) => {
   if (!video.videoWidth) return;
-  if (!pending) requestAnimationFrame(() => { if (pending) tell({ t: 'm', ...pending }); pending = null; });
   pending = point(e);
+  if (!moveTimer) flushMove();
 });
 const press = (d) => (e) => {
   if (!video.videoWidth) return;
   e.preventDefault();
   pending = null;
   video.focus();
-  tell({ t: 'b', b: e.button, d, ...point(e) });
+  tell({ t: 'b', n: ++seq, b: e.button, d, ...point(e) });
 };
 video.addEventListener('pointerdown', (e) => video.setPointerCapture(e.pointerId));
 video.addEventListener('mousedown', press(true));

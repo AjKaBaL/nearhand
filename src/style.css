@@ -40,7 +40,7 @@ details { margin-top:28px; } summary { cursor:pointer; color:var(--soft); } #net
 
 .viewer { display:flex; flex-direction:column; overflow:hidden; }
 .viewer header { display:flex; align-items:center; gap:8px; height:44px; padding:0 10px 0 16px; background:var(--card); border-bottom:1px solid var(--line); flex:none; }
-.viewer header strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #tools { display:flex; gap:8px; }
+.viewer header strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #tools { display:flex; gap:8px; align-items:center; } #stat { color:var(--soft); font-size:13px; white-space:nowrap; }
 .viewer header button,.viewer select { background:var(--paper); border:1px solid var(--line); padding:5px 11px; }
 #video { flex:1; min-height:0; width:100%; object-fit:contain; outline:none;
   cursor:url('cursor.png') 4 4, crosshair; }

@@ -102,19 +102,37 @@ const ok = (t) => console.log('ok  ' + t);
   }
 
   const inputs = () => a.app.evaluate(() => global.__nearhand.input.log);
+  // Um PC fraco para de desenhar quadros: o mouse precisa continuar indo.
+  await v.evaluate(() => { window.requestAnimationFrame = () => 0; });
   const box = await v.locator('#video').boundingBox();
+  for (let i = 1; i <= 5; i++) { await v.mouse.move(box.x + i * 60, box.y + 100); await new Promise((r) => setTimeout(r, 60)); }
+  await until(async () => (await inputs()).filter((x) => x.mouse?.[3] === 0xc001).length >= 5, 'mouse sem quadros');
+  ok('o mouse não depende do desenho da tela');
   await v.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await v.mouse.down(); await v.mouse.up();
   await v.mouse.wheel(0, 100);
   await v.keyboard.press('KeyA'); await v.keyboard.press('ArrowUp');
   await v.keyboard.down('ShiftLeft');
   let log = await until(async () => { const l = await inputs(); return l.some((x) => x.key?.[0] === 'ShiftLeft') && l; }, 'teclado');
-  const center = log.find((x) => x.mouse?.[3] === 0xc001).mouse;
+  const center = log[log.findIndex((x) => x.mouse?.[3] === 0x02) - 1].mouse; // posição enviada junto com o clique
   assert(Math.abs(center[0] - 32768) < 200 && Math.abs(center[1] - 32768) < 200, 'centro: ' + center);
   assert(log.some((x) => x.mouse?.[3] === 0x02) && log.some((x) => x.mouse?.[3] === 0x04), 'clique');
   assert(log.some((x) => x.mouse?.[3] === 0x800 && x.mouse[2] < 0), 'rolagem');
   assert(log.some((x) => x.key?.[0] === 'KeyA' && x.key[1]) && log.some((x) => x.key?.[0] === 'ArrowUp'), 'teclas');
   ok('mouse, rolagem e teclado chegam no lugar certo');
+
+  // O primeiro quadro pode vir pequeno enquanto a conexão acelera: a referência é o monitor.
+  const full = await a.app.evaluate(({ screen }) => {
+    const d = screen.getPrimaryDisplay();
+    return Math.min(Math.round(d.size.width * d.scaleFactor), 1920);
+  });
+  for (const [q, w] of [['2', 960], ['0', full]]) {
+    await v.selectOption('#quality', q);
+    await until(() => v.evaluate((x) => document.getElementById('video').videoWidth === x, w), 'qualidade ' + q);
+  }
+  await v.selectOption('#quality', 'auto');
+  const diag = await until(async () => fs.readFileSync(path.join(a.dir, 'desempenho.log'), 'utf8').split('\n').find((l) => /ctl=\d/.test(l)), 'registro');
+  ok('qualidade muda e o desempenho fica registrado: ' + diag);
 
   await b.app.evaluate(() => { global.__nearhand.fake.text = 'copiado no trabalho ção'; });
   await until(() => a.app.evaluate(() => global.__nearhand.fake.text === 'copiado no trabalho ção'), 'clipboard ida');

@@ -31,6 +31,8 @@ function createInput({ dryRun }) {
   const log = [];
   let SendInput = null;
   let metrics = null;
+  const count = { ok: 0, recusado: 0 };
+  const inject = (b) => { if (SendInput(1, b, SIZE)) count.ok++; else count.recusado++; };
   if (!dryRun) {
     const user32 = require('koffi').load('user32.dll');
     SendInput = user32.func('uint32 __stdcall SendInput(uint32 n, void *inputs, int size)');
@@ -44,7 +46,7 @@ function createInput({ dryRun }) {
     const b = Buffer.alloc(SIZE); // type 0 = INPUT_MOUSE
     b.writeInt32LE(dx, 8); b.writeInt32LE(dy, 12);
     b.writeInt32LE(data, 16); b.writeUInt32LE(flags, 20);
-    if (SendInput) SendInput(1, b, SIZE); else log.push({ mouse: [dx, dy, data, flags] });
+    if (SendInput) inject(b); else log.push({ mouse: [dx, dy, data, flags] });
   }
 
   function key(code, down) {
@@ -55,7 +57,7 @@ function createInput({ dryRun }) {
     b.writeUInt32LE(1, 0); // INPUT_KEYBOARD
     b.writeUInt16LE(sc & 0xff, 10);
     b.writeUInt32LE(0x08 | (sc > 0xff ? 0x01 : 0) | (down ? 0 : 0x02), 12);
-    if (SendInput) SendInput(1, b, SIZE); else log.push({ key: [code, down] });
+    if (SendInput) inject(b); else log.push({ key: [code, down] });
   }
 
   function moveTo(x, y) {
@@ -81,6 +83,7 @@ function createInput({ dryRun }) {
 
   return {
     log,
+    count,
     setDisplay(id) { displayId = String(id); },
     /** Solta tudo o que ficou pressionado (queda de conexão, troca de janela). */
     release() {

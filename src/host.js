@@ -4,6 +4,9 @@ import { FileLink } from './files.js';
 
 const { call, send, on } = window.nearhand;
 
+// alta, média, leve
+const QUALITY = [{ w: 1920, fps: 30, rate: 6000000 }, { w: 1280, fps: 15, rate: 2000000 }, { w: 960, fps: 10, rate: 900000 }];
+
 export const fileStore = {
   begin: (name) => call('file-begin', name),
   write: (id, buf) => call('file-write', id, buf),
@@ -93,6 +96,8 @@ export class Host {
         channel.onmessage = (e) => this.#control(s, e.data);
         channel.onclose = () => this.#end(s);
         if (channel.readyState === 'open') this.#start(s); else channel.onopen = () => this.#start(s);
+      } else if (channel.label === 'move') {
+        channel.onmessage = (e) => this.#control(s, e.data);
       } else if (channel.label === 'file') {
         s.files = new FileLink(channel, { accept: () => this.active === s, store: fileStore, onProgress() {} });
       }
@@ -102,17 +107,37 @@ export class Host {
     s.current = Math.max(0, s.screens.findIndex((x) => x.primary));
     const tr = pc.getTransceivers().find((t) => t.receiver.track.kind === 'video');
     s.sender = tr.sender;
-    s.track = await this.#capture(s.screens[s.current]);
-    await s.sender.replaceTrack(s.track);
+    await this.#show(s);
     tr.direction = 'sendonly';
     const codecs = RTCRtpReceiver.getCapabilities('video').codecs;
-    tr.setCodecPreferences([...codecs].sort((a, b) => (b.mimeType === 'video/VP9') - (a.mimeType === 'video/VP9')));
+    tr.setCodecPreferences([...codecs].sort((a, b) => (b.mimeType === 'video/VP9') - (a.mimeType === 'video/VP9'))); // H264 derrubava a resolução
+    await this.#quality(s); // antes do primeiro quadro, senão o navegador já começa reduzindo a imagem
     await pc.setLocalDescription(await pc.createAnswer());
     await gathered(pc);
+    await this.#quality(s);
+  }
+
+  async #quality(s) {
+    const q = QUALITY[s.level ?? 1];
     const p = s.sender.getParameters();
     p.degradationPreference = 'maintain-resolution';
-    for (const e of p.encodings) { e.maxBitrate = 8000000; e.maxFramerate = 30; }
-    await s.sender.setParameters(p).catch(() => {});
+    for (const e of p.encodings) {
+      e.maxBitrate = q.rate; e.maxFramerate = q.fps;
+      e.scaleResolutionDownBy = Math.max(1, (s.track.getSettings().width || q.w) / q.w);
+    }
+    await s.sender.setParameters(p).catch((err) => console.error(err));
+  }
+
+  /** Passa a enviar o monitor atual. Se o Windows encerrar a captura, começa outra. */
+  async #show(s) {
+    const next = await this.#capture(s.screens[s.current]);
+    if (s.ended) return next.stop();
+    await s.sender.replaceTrack(next);
+    s.track?.stop();
+    s.track = next;
+    next.onended = () => setTimeout(() => {
+      if (s.track === next && !s.ended) { send('diag', 'captura reiniciada'); this.#show(s).catch((e) => console.error(e)); }
+    }, 1000);
   }
 
   async #capture(scr) {
@@ -139,21 +164,44 @@ export class Host {
   }
 
   #hello(s) {
-    s.ctl.send(JSON.stringify({ t: 'hello', name: this.state.name, screens: s.screens.length, current: s.current }));
+    s.ctl.send(JSON.stringify({ t: 'hello', v: 2, name: this.state.name, screens: s.screens.length, current: s.current }));
   }
 
   async #control(s, data) {
     if (this.active !== s) return;
     let m;
     try { m = JSON.parse(data); } catch { return; }
-    if (['m', 'b', 'w', 'k', 'up'].includes(m.t)) send('input', m);
+    if (m.t === 'm') {
+      if (m.n && m.n < s.seq) return; // posição velha que chegou depois
+      s.seq = m.n || 0;
+      s.moves = (s.moves || 0) + 1;
+      send('input', m);
+    } else if (['b', 'w', 'k', 'up'].includes(m.t)) {
+      if (m.n) s.seq = m.n;
+      s.keys = (s.keys || 0) + 1;
+      send('input', m);
+    } else if (m.t === 'ping') s.ctl.send(JSON.stringify({ t: 'pong', at: m.at }));
+    else if (m.t === 'quality' && QUALITY[m.level]) { s.level = m.level; await this.#quality(s); }
+    else if (m.t === 'stat') {
+      const nums = Object.entries(m).filter(([, v]) => Number.isFinite(v)).slice(0, 20).map(([k, v]) => `${k.slice(0, 8)}=${v}`);
+      const o = [...(await s.sender.getStats()).values()].find((x) => x.type === 'outbound-rtp');
+      const cap = s.track.getSettings();
+      const want = Math.min(cap.width || 0, QUALITY[s.level ?? 1].w);
+      if (m.via === 1) s.small = o?.frameWidth && o.frameWidth < want * 0.7 ? (s.small || 0) + 1 : 0;
+      if (s.small >= 2 && (s.fixes = (s.fixes || 0) + 1) <= 3) { // ficou presa em resolução baixa: recomeçar a captura zera o ajuste
+        s.small = 0;
+        send('diag', `imagem presa em ${o.frameWidth}, recomeçando`);
+        await this.#show(s);
+        await this.#quality(s);
+      }
+      nums.push(`captura=${cap.width}x${cap.height}`, `envio=${o?.frameWidth}`, `limite=${o?.qualityLimitationReason}`, `escala=${s.sender.getParameters().encodings[0]?.scaleResolutionDownBy}`);
+      send('diag', `${nums.join(' ')} | chegaram mouse=${s.moves || 0} outros=${s.keys || 0}`);
+    }
     else if (m.t === 'clip' && typeof m.s === 'string') call('clip-write', m.s);
     else if (m.t === 'screen' && s.screens[m.i]) {
-      const next = await this.#capture(s.screens[m.i]);
-      await s.sender.replaceTrack(next);
-      s.track.stop();
-      s.track = next;
       s.current = m.i;
+      await this.#show(s);
+      await this.#quality(s);
       await call('use-display', s.screens[m.i].display);
       this.#hello(s);
     } else if (m.t === 'getfile' && !s.picking) {
@@ -169,6 +217,7 @@ export class Host {
 
   #end(s) {
     if (!this.sessions.delete(s.sid)) return;
+    s.ended = true;
     clearTimeout(s.timer);
     s.track?.stop();
     s.pc?.close();
