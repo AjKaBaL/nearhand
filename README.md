@@ -102,4 +102,4 @@ npm run dist
 
 ## Credits
 
-A personal project by AjKaBaL, shared to help anyone who had a similar idea.
+A personal project by [AjKaBaL](https://github.com/AjKaBaL).

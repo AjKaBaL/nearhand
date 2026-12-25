@@ -70,4 +70,4 @@ Códigos e chaves ficam cifrados pelo Windows. O histórico e o registro de dese
 
 ## Créditos
 
-Projeto pessoal de AjKaBaL, compartilhado para ajudar quem teve uma ideia parecida.
+Um projeto pessoal de [AjKaBaL](https://github.com/AjKaBaL).
