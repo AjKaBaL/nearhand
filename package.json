@@ -1,7 +1,7 @@
 {
   "name": "nearhand",
   "productName": "Nearhand",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Simple remote access for Windows, direct and without login",
   "author": "AjKaBaL",
   "license": "MIT",
@@ -10,7 +10,7 @@
   "scripts": {
     "build": "esbuild src/home.js src/viewer.js --bundle --format=iife --outdir=src/bundle --log-level=warning",
     "start": "npm run build && electron .",
-    "test": "npm run build && node test/i18n.js && node test/trust.js && node test/e2e.js && node test/security.js",
+    "test": "npm run build && node test/i18n.js && node test/trust.js && node test/e2e.js && node test/security.js && node test/keys.js",
     "shots": "npm run build && node test/shots.js",
     "dist": "npm run build && electron-builder --win"
   },

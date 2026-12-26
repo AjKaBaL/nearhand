@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain,
+const { app, BrowserWindow, Menu, Tray, desktopCapturer, dialog, ipcMain,
   MessageChannelMain, nativeImage, nativeTheme, powerSaveBlocker, safeStorage, screen, session, shell, utilityProcess } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { newDevice, signAs, createGate, newSecret, newBackup, useCode } = require('./trust');
 const { createLogs } = require('./log');
+const { windowsClipboard, createWatcher } = require('./clipboard');
 const i18n = require('./i18n');
 
 // Só para os testes: janelas fora da tela, sem mexer no mouse, no teclado nem no clipboard reais.
@@ -139,6 +140,7 @@ function openViewer({ code, name, machineId, save }) {
   const v = { win, code, name, machineId, save, connected: false };
   viewers.set(id, v);
   win.once('ready-to-show', () => reveal(win));
+  win.on('focus', holdShortcuts); win.on('blur', holdShortcuts);
   // Avisa o outro PC que foi de propósito, para ele não tratar como queda de rede.
   win.on('close', (e) => {
     if (quitting || v.leaving) return;
@@ -148,7 +150,7 @@ function openViewer({ code, name, machineId, save }) {
     win.webContents.send('leave');
     setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, 300);
   });
-  win.on('closed', () => { viewers.delete(id); watchClipboard(); sayThanks(v); });
+  win.on('closed', () => { viewers.delete(id); holdShortcuts(); watchClipboard(); sayThanks(v); });
 }
 
 /* Agradecimento no canto da tela de quem acessou, quando a sessão termina. */
@@ -257,37 +259,52 @@ function startInput() {
     child.postMessage({ display: rect() }, [port1]);
     home.webContents.postMessage('input-port', null, [port2]);
   };
+  /** Janela de acesso em uso: Alt+Tab e companhia vão para o outro PC. null solta tudo. */
+  let held = null;
+  me.hold = (hwnd) => {
+    if (hwnd === held) return;
+    held = hwnd;
+    if (hwnd === null) me.held = false;
+    child.postMessage({ hold: hwnd, only: TEST ? { 0x87: 'F24' } : null });
+  };
   const start = () => {
+    held = null;
     child = utilityProcess.fork(path.join(__dirname, 'input-process.js'), simulated ? ['--simulado'] : [], { serviceName: 'Nearhand Input' });
     child.on('message', (m) => {
       if (m.ack) { waiting.get(m.ack)?.(); waiting.delete(m.ack); return; }
+      if (m.hotkey) { me.onHotkey(m.hotkey); return; }
+      if ('held' in m) { me.held = m.held; if (!m.held) logs.speed('o Windows não deixou segurar os atalhos'); return; }
       me.count = m.count; if (TEST) me.log.push(...m.log);
     });
-    child.once('exit', () => { if (!quitting) setTimeout(() => { start(); me.link(); me.hosting(hosting); }, 300); });
+    child.once('exit', () => { if (!quitting) setTimeout(() => { start(); me.link(); me.hosting(hosting); holdShortcuts(); }, 300); });
   };
   start();
   for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, () => { me.setDisplay(); placePanel(); });
   return me;
 }
 
-/* ---------- área de transferência ---------- */
-const fake = { text: '' };
-const clip = TEST
-  ? { readText: () => fake.text, writeText: (t) => { fake.text = t; } } : clipboard;
-let clipTimer = null; let lastClip = '';
-function watchClipboard() {
-  const need = store.clip && (hosting || viewers.size > 0);
-  if (need && !clipTimer) {
-    lastClip = clip.readText();
-    clipTimer = setInterval(() => {
-      const now = clip.readText();
-      if (!now || now === lastClip) return;
-      lastClip = now;
-      if (hosting) home.webContents.send('clip', now);
-      for (const v of viewers.values()) v.win.webContents.send('clip', now);
-    }, 700);
-  } else if (!need && clipTimer) { clearInterval(clipTimer); clipTimer = null; }
+/* ---------- atalhos do Windows para o outro PC (ver hotkeys.js) ---------- */
+let holder = null;
+function holdShortcuts() {
+  // Nos testes a janela nunca tem o foco: só a tecla F24, que ninguém usa, é segurada, e só se pedido.
+  holder = [...viewers.values()].find((v) => v.inUse && !v.leaving && (TEST ? process.env.NEARHAND_TEST_HOLD : v.win.isFocused())) || null;
+  input.hold(holder ? String(holder.win.getNativeWindowHandle().readBigInt64LE()) : null);
 }
+
+/* ---------- área de transferência ---------- */
+const fake = { text: '', image: null };
+const clip = TEST ? {
+  seq: () => `${fake.text}|${fake.image}`,
+  read: async () => (fake.text ? { key: 't' + fake.text, text: fake.text }
+    : fake.image ? { key: 'i' + fake.image, png: Buffer.from(fake.image, 'base64') } : null),
+  writeText: async (s) => { fake.text = s; fake.image = null; },
+  writePng: async (b) => { fake.text = ''; fake.image = b.toString('base64'); return true; },
+} : windowsClipboard();
+const watcher = createWatcher(clip, (copied) => {
+  if (hosting) home.webContents.send('clip', copied);
+  for (const v of viewers.values()) if (v.connected) v.win.webContents.send('clip', copied);
+});
+const watchClipboard = () => watcher.run(store.clip && (hosting || viewers.size > 0));
 
 /* ---------- arquivos ---------- */
 const incoming = new Map();
@@ -436,6 +453,7 @@ function registerIpc() {
   ipcMain.on('diag', (e, line) => {
     if (isHome(e)) logs.speed(`${String(line).slice(0, 400)} | windows aceitou=${input.count.ok} recusou=${input.count.recusado}`);
   });
+  ipcMain.on('in-use', (e, on) => { const v = viewerOf(e); if (v) { v.inUse = !!on; holdShortcuts(); } });
   ipcMain.on('viewer-close', (e) => viewerOf(e)?.win.close());
   ipcMain.on('viewer-ended', (e) => { const v = viewerOf(e); if (v) sayThanks(v); });
   ipcMain.on('thanks', (e, what) => {
@@ -478,7 +496,8 @@ function registerIpc() {
   });
 
   // comum
-  handle('clip-write', any, (_e, s) => { if (store.clip) { lastClip = String(s); clip.writeText(lastClip); } });
+  handle('clip-write', any, (_e, s) => store.clip && watcher.writeText(String(s)));
+  handle('clip-image', any, (_e, b) => store.clip && watcher.writePng(Buffer.from(b)));
   handle('file-begin', any, async (e, name) => {
     const id = crypto.randomUUID();
     fs.mkdirSync(downloads(), { recursive: true });
@@ -553,7 +572,8 @@ else {
     applyLanguage();
     applyTheme();
     input = startInput();
-    if (TEST) global.__nearhand = { input, fake, idleMs: null };
+    input.onHotkey = (key) => { if (holder && !holder.win.isDestroyed()) holder.win.webContents.send('hotkey', key); };
+    if (TEST) global.__nearhand = { input, fake, idleMs: null, realClip: windowsClipboard };
     registerIpc();
     createHome();
     applyAlways();

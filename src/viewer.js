@@ -2,6 +2,8 @@
 import { Signal, accessText, deriveKeys, gathered, fitsMessage } from './signal.js';
 import { FileLink } from './files.js';
 import { FastSender } from './order.js';
+import { ClipLink } from './clips.js';
+import { applyCopied } from './copied.js';
 
 const { call, on, send, tr } = window.nearhand;
 const $ = (id) => document.getElementById(id);
@@ -38,7 +40,7 @@ function drop(s) {
   s.fast?.stop();
   s.signal?.close();
   s.pc.close();
-  if (cur === s) cur = null;
+  if (cur === s) { cur = null; send('in-use', false); }
   $('tools').hidden = true;
 }
 
@@ -54,6 +56,15 @@ async function connect() {
   s.ctl = pc.createDataChannel('ctl');
   // Só a posição mais nova do mouse importa: neste canal nada fica na fila esperando reenvio.
   s.move = pc.createDataChannel('move', { ordered: false, maxRetransmits: 0 });
+  s.clips = new ClipLink(pc.createDataChannel('clip'), {
+    accept: () => s.up,
+    apply: async (kind, bytes) => {
+      const ok = await applyCopied(kind, bytes);
+      if (ok && kind === 'image') toast('Imagem do outro PC pronta para colar aqui');
+      return ok;
+    },
+    onDone: (kind) => { if (kind === 'image') toast('Imagem pronta para colar no outro PC'); },
+  });
   s.files = new FileLink(pc.createDataChannel('file'), {
     accept: () => wantFiles > 0, store, onProgress: toast,
   });
@@ -102,7 +113,8 @@ async function reply(s, m) {
     clearInterval(s.resend); clearTimeout(s.limit);
     s.limit = setTimeout(() => giveUp(s), 25000);
     if (!everConnected) overlay('Computador encontrado', 'Abrindo a conexão direta.');
-    await s.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+    s.ready = s.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+    await s.ready;
   }
 }
 
@@ -158,6 +170,7 @@ async function control(s, m) {
       $('tools').hidden = false;
       overlay(null);
       video.focus();
+      inUse();
       s.v = Number(m.v) || 1;
       if (s.v >= 3) {
         s.fast = new FastSender(tell, (m) => { if (s.move.readyState === 'open') s.move.send(JSON.stringify(m)); });
@@ -169,7 +182,7 @@ async function control(s, m) {
     $('screen').hidden = n < 2;
     $('screen').replaceChildren(...Array.from({ length: n }, (_, i) => new Option(tr('Monitor {0}', i + 1), i, false, i === m.current)));
   } else if (m.t === 'pong') { s.ctlMs = Math.round(performance.now() - m.at); s.pingAt = 0; }
-  else if (m.t === 'clip' && typeof m.s === 'string') call('clip-write', m.s);
+  else if (m.t === 'clip' && typeof m.s === 'string') { if (m.i === undefined || s.clips.fresh(m.i)) call('clip-write', m.s); }
   else if (m.t === 'idle') {
     if (m.left) toast(tr('Sem uso há um tempo. A sessão vai ser encerrada em {0} segundos. Mexa o mouse para continuar.', Number(m.left)), m.left * 1000);
     else $('toast').hidden = true;
@@ -177,6 +190,7 @@ async function control(s, m) {
   else if (m.t === 'auth' && !s.up) {
     s.auth = true;
     clearTimeout(s.limit);
+    await s.ready; // numa rede rápida, este pedido chega antes de a resposta terminar de ser registrada
     const text = accessText(String(m.nonce), s.sid, s.pc.remoteDescription.sdp, s.pc.localDescription.sdp);
     const proof = await call('device-sign', text);
     if (!s.dead) tell({ t: 'id', ...proof });
@@ -297,12 +311,26 @@ video.addEventListener('wheel', (e) => {
   const k = e.deltaMode ? 40 : 1.2;
   command({ t: 'w', dx: e.deltaX * k, dy: e.deltaY * k });
 }, { passive: false });
+// Só com a tela do outro PC em uso os atalhos do Windows vão para lá (ver hotkeys.js).
+const inUse = () => send('in-use', !!cur?.up && document.activeElement === video);
+video.addEventListener('focus', inUse);
+video.addEventListener('blur', inUse);
+const down = new Set();
+function sendKey(c, d) { if (d) down.add(c); else down.delete(c); command({ t: 'k', c, d }); }
+on('hotkey', ({ c, d, alt, ctrl }) => {
+  if (!cur?.up) return;
+  seen++;
+  // O Alt vem por outro caminho: se o Tab chegar primeiro, ele vai junto.
+  if (d && alt && !down.has('AltLeft') && !down.has('AltRight')) sendKey('AltLeft', true);
+  if (d && ctrl && !alt && !down.has('ControlLeft') && !down.has('ControlRight')) sendKey('ControlLeft', true);
+  sendKey(c, d);
+});
 const key = (d) => (e) => {
   if (document.activeElement !== video || !cur?.up) return;
   e.preventDefault();
   // O Windows só avisa quando o Print Screen é solto: o "apertar" precisa ser enviado junto.
   if (e.code === 'PrintScreen') { if (!d) combo('PrintScreen'); return; }
-  command({ t: 'k', c: e.code, d });
+  sendKey(e.code, d);
 };
 function combo(keys) {
   const list = keys.split('+');
@@ -313,11 +341,19 @@ function combo(keys) {
 $('keys').onchange = (e) => { const k = e.target.value; e.target.value = ''; video.focus(); combo(k); };
 window.addEventListener('keydown', key(true));
 window.addEventListener('keyup', key(false));
-video.addEventListener('blur', () => command({ t: 'up' }));
-window.addEventListener('blur', () => command({ t: 'up' }));
+const letGo = () => { down.clear(); command({ t: 'up' }); };
+video.addEventListener('blur', letGo);
+window.addEventListener('blur', letGo);
 
 /* ---------- barra ---------- */
-on('clip', (text) => { if (fitsMessage(text)) command({ t: 'clip', s: text }); });
+on('clip', ({ text, png }) => {
+  if (!cur?.up) return;
+  const modern = cur.v >= 4;
+  if (text && fitsMessage(text)) command({ t: 'clip', s: text, i: modern ? cur.clips.next() : undefined });
+  else if (!modern) toast('O outro PC precisa da versão nova do Nearhand para receber imagens copiadas');
+  else if (text) cur.clips.send('text', new TextEncoder().encode(text));
+  else { toast('Enviando a imagem copiada'); cur.clips.send('image', png); }
+});
 $('screen').onchange = (e) => { tell({ t: 'screen', i: Number(e.target.value) }); video.focus(); };
 function sendFiles(list) {
   for (const f of list) {

@@ -10,8 +10,8 @@ Acesso remoto simples para Windows. Veja a tela de outro PC e use o mouse e o te
 
 ### Controle remoto
 - **Tela, mouse e teclado**, com troca de monitor, tela cheia e qualidade que se ajusta à rede e a um PC mais lento.
-- **Atalhos que o Windows costuma segurar**, como Alt+Tab, Win e Print Screen, pelo menu *Teclas*.
-- **Arquivos** nos dois sentidos, e **textos copiados** passando de um PC para o outro (dá para desligar).
+- **Alt+Tab, Win e Print Screen vão para o outro PC** enquanto a tela dele estiver em uso. Eles também estão no menu *Teclas*.
+- **Arquivos** nos dois sentidos, e **textos e imagens copiados** passando de um PC para o outro, inclusive prints (dá para desligar).
 - **Cliques e teclas rápidos**: cada um vai por dois caminhos, então um pacote perdido não atrasa nada.
 - **Reconecta sozinho** quando a conexão cai.
 
@@ -54,7 +54,7 @@ Depois, no PC que você quer acessar, copie o código de acesso de 12 caracteres
 3. Abre-se uma conexão WebRTC direta entre os PCs, cifrada de ponta a ponta. Tela, comandos e arquivos vão por ela, não pelos servidores.
 4. O PC acessado confere a chave própria do outro (Ed25519), presa àquela conexão, e pede a senha de uso único ou o código do celular quando for o caso.
 
-Códigos e chaves ficam cifrados pelo Windows. O histórico e o registro de desempenho ficam só no PC, têm tamanho limitado e nunca guardam a tela, teclas, textos copiados, senhas ou códigos.
+Códigos e chaves ficam cifrados pelo Windows. O histórico e o registro de desempenho ficam só no PC, têm tamanho limitado e nunca guardam a tela, teclas, nada do que foi copiado, senhas ou códigos.
 
 ## Limites
 

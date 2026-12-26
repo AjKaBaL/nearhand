@@ -151,7 +151,38 @@ run(async () => {
   await until(() => a.app.evaluate(() => global.__nearhand.fake.text === 'copiado no trabalho ção'), 'clipboard ida');
   await a.app.evaluate(() => { global.__nearhand.fake.text = 'copiado em casa'; });
   await until(() => b.app.evaluate(() => global.__nearhand.fake.text === 'copiado em casa'), 'clipboard volta');
-  ok('copiar e colar nos dois sentidos');
+  // O simulado não pode esconder uma mudança do Electron: a leitura de verdade (só leitura) tem de devolver texto ou PNG.
+  const real = await a.app.evaluate(async () => {
+    const c = global.__nearhand.realClip(); const got = await c.read();
+    return typeof c.seq() === 'number' && (got === null || typeof got.text === 'string' || got.png.readUInt32BE(0) === 0x89504e47);
+  });
+  assert(real, 'leitura da área de transferência real');
+  ok('texto copiado passa nos dois sentidos');
+
+  const picture = (seed) => a.app.evaluate(({ nativeImage }, n) => {
+    const b = Buffer.alloc(1600 * 900 * 4); let x = n; // ruído: não comprime, vira um PNG de vários MB
+    for (let i = 0; i < b.length; i++) { x = (x * 1103515245 + 12345) & 0x7fffffff; b[i] = i % 4 === 3 ? 255 : x >> 16; }
+    return nativeImage.createFromBitmap(b, { width: 1600, height: 900 }).toPNG().toString('base64');
+  }, seed);
+  const put = (x, image) => x.app.evaluate((_e, i) => { Object.assign(global.__nearhand.fake, { text: '', image: i }); }, image);
+  const has = (x, image) => x.app.evaluate((_e, i) => global.__nearhand.fake.image === i, image);
+  const [one, two, three] = [await picture(1), await picture(2), await picture(3)];
+  let since = Date.now();
+  await put(b, one); await until(() => has(a, one), 'print do trabalho para casa');
+  const took = Date.now() - since;
+  await until(async () => /pronta para colar no outro/.test(await v.textContent('#toast')), 'aviso de imagem entregue');
+  await put(a, two); await until(() => has(b, two), 'print de casa para o trabalho');
+  ok(`print passa nos dois sentidos (${(one.length * 0.75 / 1048576).toFixed(1)} MB em ${took} ms)`);
+  // Copiar um texto logo depois do print: o texto é o que vale, a imagem não pode chegar por cima.
+  await put(b, three); await new Promise((r) => setTimeout(r, 260));
+  await b.app.evaluate(() => { global.__nearhand.fake.text = 'o último vale'; });
+  await until(() => a.app.evaluate(() => global.__nearhand.fake.text === 'o último vale'), 'texto depois do print');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.strictEqual(await a.app.evaluate(() => global.__nearhand.fake.text), 'o último vale', 'a imagem velha passou por cima');
+  const long = 'texto longo ção '.repeat(40000);
+  await b.app.evaluate((_e, t) => { global.__nearhand.fake.text = t; }, long);
+  await until(() => a.app.evaluate((_e, t) => global.__nearhand.fake.text === t, long), 'texto longo');
+  ok('vale sempre a última cópia, e texto longo passa inteiro');
 
   const same = (p) => fs.existsSync(p) && fs.readFileSync(p).equals(fs.readFileSync(big));
   await v.setInputFiles('#picker', big);

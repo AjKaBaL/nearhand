@@ -2,6 +2,8 @@
 import { Signal, accessText, deriveKeys, gathered, fitsMessage } from './signal.js';
 import { FileLink } from './files.js';
 import { InOrder } from './order.js';
+import { ClipLink } from './clips.js';
+import { applyCopied } from './copied.js';
 
 const { call, send, input, on } = window.nearhand;
 
@@ -27,7 +29,13 @@ export class Host {
     on('stop-hosting', () => this.kick());
     setInterval(() => this.#watchIdle(), 1000);
     on('pin-refused', (sid) => { const s = this.sessions.get(sid); if (s) this.#refuse(s, 'refused'); });
-    on('clip', (text) => { if (this.state?.clip && fitsMessage(text)) this.#tell({ t: 'clip', s: text }); });
+    on('clip', ({ text, png }) => {
+      const s = this.active;
+      if (!s || !this.state?.clip) return;
+      if (png) s.clips?.send('image', png);
+      else if (fitsMessage(text)) this.#tell({ t: 'clip', s: text, i: s.clips?.next() });
+      else s.clips?.send('text', new TextEncoder().encode(text));
+    });
   }
 
   async configure(state) {
@@ -117,6 +125,8 @@ export class Host {
         if (channel.readyState === 'open') this.#greet(s); else channel.onopen = () => this.#greet(s);
       } else if (channel.label === 'move') {
         channel.onmessage = (e) => this.#control(s, e.data);
+      } else if (channel.label === 'clip') {
+        s.clips = new ClipLink(channel, { accept: () => this.active === s && this.state.clip, apply: applyCopied });
       } else if (channel.label === 'file') {
         s.files = new FileLink(channel, { accept: () => this.active === s, store: fileStore, onProgress() {} });
       }
@@ -234,7 +244,7 @@ export class Host {
   }
 
   #hello(s) {
-    s.ctl.send(JSON.stringify({ t: 'hello', v: 3, name: this.state.name, screens: s.screens.length, current: s.current }));
+    s.ctl.send(JSON.stringify({ t: 'hello', v: 4, name: this.state.name, screens: s.screens.length, current: s.current }));
   }
 
   async #control(s, data) {
@@ -291,7 +301,7 @@ export class Host {
       s.seenWork = `${s.moves}/${s.keys}`; s.noted = Date.now();
       send('diag', `${nums.join(' ')} | chegaram mouse=${s.moves || 0} outros=${s.keys || 0} rapidos=${s.order.fast}`);
     }
-    else if (m.t === 'clip' && typeof m.s === 'string' && this.state.clip) call('clip-write', m.s);
+    else if (m.t === 'clip' && typeof m.s === 'string' && this.state.clip) { if (!s.clips || s.clips.fresh(m.i)) call('clip-write', m.s); }
     else if (m.t === 'screen' && s.screens[m.i]) {
       s.current = m.i;
       await this.#show(s);

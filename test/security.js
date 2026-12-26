@@ -63,7 +63,11 @@ run(async () => {
   await new Promise((r) => setTimeout(r, 1800));
   assert.strictEqual(await b.app.evaluate(() => global.__nearhand.fake.text), 'segredo do trabalho');
   assert.strictEqual(await a.app.evaluate(() => global.__nearhand.fake.text), 'segredo de casa');
-  ok('com a cópia desligada, nenhum texto passa');
+  const png = await a.app.evaluate(({ nativeImage }) => nativeImage.createFromBitmap(Buffer.alloc(400, 200), { width: 10, height: 10 }).toPNG().toString('base64'));
+  await b.app.evaluate((_e, i) => { Object.assign(global.__nearhand.fake, { text: '', image: i }); }, png);
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.strictEqual(await a.app.evaluate(() => global.__nearhand.fake.text), 'segredo de casa', 'imagem passou com a cópia desligada');
+  ok('com a cópia desligada, nenhum texto nem imagem passa');
 
   /* agradecimento, só para quem acessou */
   await v.click('#close').catch(() => {});

@@ -10,8 +10,8 @@ Simple remote access for Windows. See the screen of another PC and use its mouse
 
 ### Remote control
 - **Screen, mouse and keyboard**, with monitor switching, full screen and a quality that adapts to the network and to a slow PC.
-- **Shortcuts that Windows normally keeps**, such as Alt+Tab, Win and Print Screen, from the *Keys* menu.
-- **Files** in both directions, and **copied text** shared between the PCs (it can be turned off).
+- **Alt+Tab, Win and Print Screen go to the other PC** while its screen is in use. The *Keys* menu has them too.
+- **Files** in both directions, and **copied text and images** shared between the PCs, screenshots included (it can be turned off).
 - **Fast clicks and keys**: each one travels by two paths, so a lost packet does not hold it back.
 - **Reconnects by itself** when the connection drops.
 
@@ -54,7 +54,7 @@ Then, on the PC you want to reach, copy the 12-character access code. On the oth
 3. A direct WebRTC connection opens between the PCs, encrypted end to end. Screen, input and files go through it, not through the relays.
 4. The PC being accessed checks the other one's own key (Ed25519), tied to that connection, and asks for the one-time password or the phone code when needed.
 
-Codes and keys are stored encrypted by Windows. The history and the performance log stay on the PC, have a size limit, and never contain the screen, keys, copied text, passwords or codes.
+Codes and keys are stored encrypted by Windows. The history and the performance log stay on the PC, have a size limit, and never contain the screen, keys, anything copied, passwords or codes.
 
 ## Limits
 
@@ -86,6 +86,8 @@ npm run dist
 | `src/trust.js` | Who may enter: device keys, one-time password, phone code |
 | `src/order.js` | Clicks and keys by two paths, applied once and in order |
 | `src/input-process.js`, `src/input.js` | Mouse and keyboard through `SendInput`, in their own process |
+| `src/hotkeys.js` | Holds Alt+Tab and similar keys, only while the other PC's screen is in use |
+| `src/clipboard.js`, `src/clips.js` | Copied text and images |
 | `src/i18n.js` | All the text, in five languages |
 
 ## Adapting it
