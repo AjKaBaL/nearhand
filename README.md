@@ -11,7 +11,7 @@ Simple remote access for Windows. See the screen of another PC and use its mouse
 ### Remote control
 - **Screen, mouse and keyboard**, with monitor switching, full screen and a quality that adapts to the network and to a slow PC.
 - **Alt+Tab, Win and Print Screen go to the other PC** while its screen is in use. The *Keys* menu has them too.
-- **Files** in both directions, and **copied text and images** shared between the PCs, screenshots included (it can be turned off).
+- **Files** in both directions, and **copied text and images** shared between the PCs, screenshots included (it can be turned off). Drag files onto the remote screen and they land in the folder or desktop you drop them on.
 - **Fast clicks and keys**: each one travels by two paths, so a lost packet does not hold it back.
 - **Reconnects by itself** when the connection drops.
 
@@ -59,7 +59,7 @@ Codes and keys are stored encrypted by Windows. The history and the performance 
 ## Limits
 
 - Networks that block direct connections need a TURN server, set under *Settings > Network*.
-- The Windows lock screen and administrator (UAC) prompts cannot be controlled. Keep the remote PC on and unlocked.
+- The Windows lock screen, administrator (UAC) prompts, password prompts and programs opened as administrator cannot be controlled. A notice explains it while it lasts. Keep the remote PC on and unlocked.
 - Anyone using an approved PC can connect with one click unless the phone code is on. Lock that PC when you leave.
 - The code has not been reviewed by a security specialist.
 - Windows x64 only.

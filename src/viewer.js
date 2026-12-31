@@ -42,6 +42,7 @@ function drop(s) {
   s.pc.close();
   if (cur === s) { cur = null; send('in-use', false); }
   $('tools').hidden = true;
+  $('stuck').hidden = true;
 }
 
 async function connect() {
@@ -129,6 +130,18 @@ const REFUSED = {
   screen: ['O outro PC não conseguiu mostrar a tela', 'Isso acontece quando ele está bloqueado ou sem monitor.'],
 };
 
+/** O Windows de lá não deixa mexer (ver blocked.js). Fica na tela até voltar: não é travamento. */
+const WHY = {
+  password: 'O Windows do outro PC está pedindo uma senha e, por segurança, não aceita mouse nem teclado à distância. Só dá para responder ou fechar essa janela lá.',
+  secure: 'O outro PC está numa tela protegida do Windows, que não aceita mouse nem teclado à distância. Só dá para continuar lá.',
+  app: 'A janela na frente no outro PC ({0}) foi aberta como administrador, e o Windows não deixa mexer nela à distância. Ela precisa ser fechada lá.',
+};
+function stuck(m) {
+  const text = Object.hasOwn(WHY, m.why) ? WHY[m.why] : null;
+  $('stuck').hidden = !text;
+  if (text) $('stuck').textContent = tr(text, String(m.app || '').slice(0, 60));
+}
+
 function giveUp(s) {
   if (s.dead || s.up) return;
   if (s.auth && !everConnected) {
@@ -187,6 +200,7 @@ async function control(s, m) {
     if (m.left) toast(tr('Sem uso há um tempo. A sessão vai ser encerrada em {0} segundos. Mexa o mouse para continuar.', Number(m.left)), m.left * 1000);
     else $('toast').hidden = true;
   }
+  else if (m.t === 'blocked') stuck(m);
   else if (m.t === 'auth' && !s.up) {
     s.auth = true;
     clearTimeout(s.limit);
@@ -355,9 +369,9 @@ on('clip', ({ text, png }) => {
   else { toast('Enviando a imagem copiada'); cur.clips.send('image', png); }
 });
 $('screen').onchange = (e) => { tell({ t: 'screen', i: Number(e.target.value) }); video.focus(); };
-function sendFiles(list) {
+function sendFiles(list, drop) {
   for (const f of list) {
-    cur?.files.send({ name: f.name, size: f.size, read: (o, n) => f.slice(o, o + n).arrayBuffer() });
+    cur?.files.send({ name: f.name, size: f.size, drop, read: (o, n) => f.slice(o, o + n).arrayBuffer() });
   }
 }
 $('send').onclick = () => $('picker').click();
@@ -380,8 +394,21 @@ document.addEventListener('fullscreenchange', () => {
 document.addEventListener('pointermove', (e) => {
   document.body.classList.toggle('peek', e.clientY < 4 || (e.clientY < 48 && document.body.classList.contains('peek')));
 });
-document.addEventListener('dragover', (e) => e.preventDefault());
-document.addEventListener('drop', (e) => { e.preventDefault(); sendFiles([...e.dataTransfer.files]); });
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (cur?.up && e.dataTransfer.types.includes('Files')) toast('Solte na pasta ou na área de trabalho do outro PC', 1200);
+});
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  if (!cur?.up) return;
+  const items = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
+  const files = items.filter((i) => !i.webkitGetAsEntry()?.isDirectory).map((i) => i.getAsFile()).filter(Boolean);
+  if (files.length < items.length) toast('Pastas não vão inteiras: compacte em ZIP ou arraste os arquivos de dentro dela');
+  if (!files.length) return;
+  const { x, y } = e.target === video && video.videoWidth ? point(e) : {};
+  sendFiles(files, x === undefined ? undefined : cur.files.place(x, y));
+  video.focus();
+});
 $('close').onclick = () => send('viewer-close'); // window.close() cortaria a conexão antes do aviso
 on('leave', () => {
   ended = true;

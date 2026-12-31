@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { newDevice, signAs, createGate, newSecret, newBackup, useCode } = require('./trust');
 const { createLogs } = require('./log');
+const { folderAt } = require('./where');
 const { windowsClipboard, createWatcher } = require('./clipboard');
 const i18n = require('./i18n');
 
@@ -244,6 +245,11 @@ function startInput() {
     return screen.dipToScreenRect(null, d.bounds);
   };
   me.setDisplay = () => child.postMessage({ display: rect() });
+  /** Ponto da imagem (0 a 1) em pixels da tela, a mesma conta do mouse em input.js. */
+  me.pixel = (x, y) => {
+    const r = rect(); const c = (v) => Math.min(Math.max(v, 0), 1);
+    return [Math.round(r.x + c(x) * (r.width - 1)), Math.round(r.y + c(y) * (r.height - 1))];
+  };
   // Só termina quando o processo confirma: um comando que chegasse antes seria descartado.
   let id = 0; const waiting = new Map();
   me.hosting = (on) => new Promise((done) => {
@@ -267,6 +273,7 @@ function startInput() {
     if (hwnd === null) me.held = false;
     child.postMessage({ hold: hwnd, only: TEST ? { 0x87: 'F24' } : null });
   };
+  if (TEST) me.pretend = (exe) => child.postMessage({ pretend: exe });
   const start = () => {
     held = null;
     child = utilityProcess.fork(path.join(__dirname, 'input-process.js'), simulated ? ['--simulado'] : [], { serviceName: 'Nearhand Input' });
@@ -274,6 +281,11 @@ function startInput() {
       if (m.ack) { waiting.get(m.ack)?.(); waiting.delete(m.ack); return; }
       if (m.hotkey) { me.onHotkey(m.hotkey); return; }
       if ('held' in m) { me.held = m.held; if (!m.held) logs.speed('o Windows não deixou segurar os atalhos'); return; }
+      if ('blocked' in m) {
+        logs.speed(m.blocked ? `o Windows bloqueou mouse e teclado: ${m.blocked.why} ${m.blocked.app}`.trim() : 'mouse e teclado voltaram');
+        if (home && !home.isDestroyed()) home.webContents.send('blocked', m.blocked);
+        return;
+      }
       me.count = m.count; if (TEST) me.log.push(...m.log);
     });
     child.once('exit', () => { if (!quitting) setTimeout(() => { start(); me.link(); me.hosting(hosting); holdShortcuts(); }, 300); });
@@ -309,16 +321,17 @@ const watchClipboard = () => watcher.run(store.clip && (hosting || viewers.size 
 /* ---------- arquivos ---------- */
 const incoming = new Map();
 const outgoing = new Map();
+const places = new Map(); // onde foi solto -> pasta; a página só conhece o número
 const downloads = () => (TEST ? path.join(TEST, 'Downloads') : app.getPath('downloads'));
 function safeName(name) {
   let n = path.win32.basename(String(name)).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(0, 150);
   if (!n || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(n)) n = '_' + n;
   return n;
 }
-function freePath(name) {
+function freePath(dir, name) {
   const { name: base, ext } = path.parse(name);
-  let p = path.join(downloads(), name);
-  for (let i = 2; fs.existsSync(p); i++) p = path.join(downloads(), `${base} (${i})${ext}`);
+  let p = path.join(dir, name);
+  for (let i = 2; fs.existsSync(p); i++) p = path.join(dir, `${base} (${i})${ext}`);
   return p;
 }
 
@@ -498,12 +511,28 @@ function registerIpc() {
   // comum
   handle('clip-write', any, (_e, s) => store.clip && watcher.writeText(String(s)));
   handle('clip-image', any, (_e, b) => store.clip && watcher.writePng(Buffer.from(b)));
-  handle('file-begin', any, async (e, name) => {
+  // Só o PC acessado olha a própria tela: quem acessa recebe sempre em Downloads.
+  handle('file-place', isHome, async (_e, x, y) => {
+    if (!hosting || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const dir = TEST ? await fake.place?.(x, y) : await folderAt(...input.pixel(x, y), app.getPath('desktop'));
+    if (!dir) return null;
+    if (places.size >= 50) places.delete(places.keys().next().value);
     const id = crypto.randomUUID();
-    fs.mkdirSync(downloads(), { recursive: true });
+    places.set(id, dir);
+    return id;
+  });
+  handle('file-begin', any, async (e, name, place) => {
+    const id = crypto.randomUUID();
     const final = safeName(name);
-    const part = path.join(downloads(), `${final}.${id.slice(0, 8)}.parcial`);
-    incoming.set(id, { owner: e.sender.id, final, part, fh: await fs.promises.open(part, 'wx') });
+    const open = async (dir) => {
+      const part = path.join(dir, `${final}.${id.slice(0, 8)}.parcial`);
+      incoming.set(id, { owner: e.sender.id, final, dir, part, fh: await fs.promises.open(part, 'wx') });
+    };
+    const dir = isHome(e) && places.get(place);
+    // Pasta protegida ou que sumiu: o arquivo não se perde, vai para Downloads.
+    if (dir && await open(dir).then(() => true, () => false)) return id;
+    fs.mkdirSync(downloads(), { recursive: true });
+    await open(downloads());
     return id;
   });
   const mine = (map, e, id) => { const f = map.get(id); if (f?.owner !== e.sender.id) throw new Error('arquivo'); return f; };
@@ -512,9 +541,10 @@ function registerIpc() {
     const f = mine(incoming, e, id);
     incoming.delete(id);
     await f.fh.close();
-    const p = freePath(f.final);
+    const p = freePath(f.dir, f.final);
     fs.renameSync(f.part, p);
-    return path.basename(p);
+    const desktop = f.dir === app.getPath('desktop');
+    return { name: path.basename(p), desktop, folder: desktop || f.dir === downloads() ? null : path.basename(f.dir) || f.dir };
   });
   handle('file-abort', any, async (e, id) => {
     const f = mine(incoming, e, id);
@@ -573,7 +603,7 @@ else {
     applyTheme();
     input = startInput();
     input.onHotkey = (key) => { if (holder && !holder.win.isDestroyed()) holder.win.webContents.send('hotkey', key); };
-    if (TEST) global.__nearhand = { input, fake, idleMs: null, realClip: windowsClipboard };
+    if (TEST) global.__nearhand = { input, fake, idleMs: null, realClip: windowsClipboard, folderAt };
     registerIpc();
     createHome();
     applyAlways();

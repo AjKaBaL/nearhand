@@ -11,7 +11,7 @@ Acesso remoto simples para Windows. Veja a tela de outro PC e use o mouse e o te
 ### Controle remoto
 - **Tela, mouse e teclado**, com troca de monitor, tela cheia e qualidade que se ajusta à rede e a um PC mais lento.
 - **Alt+Tab, Win e Print Screen vão para o outro PC** enquanto a tela dele estiver em uso. Eles também estão no menu *Teclas*.
-- **Arquivos** nos dois sentidos, e **textos e imagens copiados** passando de um PC para o outro, inclusive prints (dá para desligar).
+- **Arquivos** nos dois sentidos, e **textos e imagens copiados** passando de um PC para o outro, inclusive prints (dá para desligar). Arraste arquivos para a tela remota e eles caem na pasta ou na área de trabalho onde você soltar.
 - **Cliques e teclas rápidos**: cada um vai por dois caminhos, então um pacote perdido não atrasa nada.
 - **Reconecta sozinho** quando a conexão cai.
 
@@ -59,7 +59,7 @@ Códigos e chaves ficam cifrados pelo Windows. O histórico e o registro de dese
 ## Limites
 
 - Redes que bloqueiam a conexão direta precisam de um servidor TURN, em *Configurações > Rede*.
-- A tela de bloqueio do Windows e os pedidos de administrador (UAC) não podem ser controlados. Deixe o PC acessado ligado e desbloqueado.
+- A tela de bloqueio do Windows, os pedidos de administrador (UAC) e de senha e os programas abertos como administrador não podem ser controlados. Um aviso explica enquanto durar. Deixe o PC acessado ligado e desbloqueado.
 - Quem usa um PC já aprovado entra com um clique, a menos que o código do celular esteja ligado. Bloqueie esse PC ao sair.
 - O código não foi revisado por um especialista em segurança.
 - Só Windows x64.

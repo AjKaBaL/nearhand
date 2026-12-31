@@ -5,7 +5,8 @@ const { tr } = window.nearhand;
 
 export class FileLink {
   /**
-   * accept(): se pode receber agora. store: { begin(name,size)->id, write(id,buf), end(id)->nome, abort(id) }
+   * accept(): se pode receber agora. store: { begin(name,lugar)->id, write(id,buf), end(id)->{name,desktop,folder}, abort(id) }
+   * Quem é acessado tem também store.place(x,y)->lugar: a pasta que está naquele ponto da tela.
    * onProgress(texto) mostra o andamento.
    */
   constructor(channel, { accept, store, onProgress }) {
@@ -13,6 +14,7 @@ export class FileLink {
     this.queue = Promise.resolve();
     this.inbox = Promise.resolve();
     this.cur = null;
+    this.places = new Map(); // arquivos soltos juntos vão para o mesmo lugar
     channel.binaryType = 'arraybuffer';
     channel.bufferedAmountLowThreshold = HIGH / 2;
     channel.onmessage = (e) => {
@@ -21,7 +23,14 @@ export class FileLink {
     channel.addEventListener('close', () => { this.inbox = this.inbox.then(() => this.#fail()); });
   }
 
-  /** src: { name, size, read(offset, length) -> ArrayBuffer } */
+  /** Avisa já onde os próximos arquivos foram soltos: até chegar a vez deles, a tela pode ter mudado. */
+  place(x, y) {
+    const drop = crypto.randomUUID();
+    if (this.ch.readyState === 'open') this.ch.send(JSON.stringify({ f: 'place', drop, x, y }));
+    return drop;
+  }
+
+  /** src: { name, size, drop?, read(offset, length) -> ArrayBuffer } */
   send(src) {
     this.queue = this.queue.then(() => this.#send(src)).catch(() => {
       this.onProgress(tr('Não foi possível enviar {0}', src.name));
@@ -30,7 +39,7 @@ export class FileLink {
   }
 
   async #send(src) {
-    this.ch.send(JSON.stringify({ f: 'start', name: src.name, size: src.size }));
+    this.ch.send(JSON.stringify({ f: 'start', name: src.name, size: src.size, drop: src.drop }));
     for (let off = 0; off < src.size; off += CHUNK) {
       if (this.ch.bufferedAmount > HIGH) await this.#drain();
       if (this.ch.readyState !== 'open') throw new Error('desconectado');
@@ -62,19 +71,26 @@ export class FileLink {
       return;
     }
     const m = JSON.parse(data);
-    if (m.f === 'start') {
+    if (m.f === 'place') {
+      if (!this.store.place || !this.accept() || typeof m.drop !== 'string') return;
+      if (this.places.size >= 50) this.places.delete(this.places.keys().next().value);
+      this.places.set(m.drop, this.store.place(Number(m.x), Number(m.y)).catch(() => null)); // sem lugar, vai para Downloads
+    } else if (m.f === 'start') {
       if (!this.accept()) return this.ch.send(JSON.stringify({ f: 'no' }));
       const name = String(m.name).slice(0, 200);
-      this.cur = { name, size: Number(m.size) || 0, got: 0, id: await this.store.begin(name) };
+      this.cur = { name, size: Number(m.size) || 0, got: 0, id: await this.store.begin(name, await this.places.get(m.drop)) };
     } else if (m.f === 'end' && this.cur) {
       const c = this.cur;
       if (c.got !== c.size) throw new Error('arquivo incompleto');
       this.cur = null;
       const saved = await this.store.end(c.id);
-      this.onProgress(tr('{0} salvo em Downloads', saved));
-      this.ch.send(JSON.stringify({ f: 'ok', name: saved }));
+      this.onProgress(tr('{0} salvo em Downloads', saved.name));
+      this.ch.send(JSON.stringify({ f: 'ok', ...saved }));
     } else if (m.f === 'ok') {
-      this.onProgress(tr('{0} entregue na pasta Downloads do outro PC', String(m.name).slice(0, 200)));
+      const name = String(m.name).slice(0, 200);
+      if (m.desktop) this.onProgress(tr('{0} entregue na Área de Trabalho do outro PC', name));
+      else if (m.folder) this.onProgress(tr('{0} entregue na pasta {1} do outro PC', name, String(m.folder).slice(0, 100)));
+      else this.onProgress(tr('{0} entregue na pasta Downloads do outro PC', name));
     } else if (m.f === 'no') {
       this.onProgress(tr('O outro PC não aceitou o arquivo'));
     }

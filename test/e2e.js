@@ -121,6 +121,20 @@ run(async () => {
     ['PrintScreen,true', 'PrintScreen,false', 'AltLeft,true', 'Tab,true', 'Tab,false', 'AltLeft,false']);
   ok('Print Screen e Alt+Tab chegam completos');
 
+  // O Windows descarta os comandos em silêncio quando pede uma senha: quem acessa precisa saber.
+  const front = (exe) => a.app.evaluate((_e, x) => global.__nearhand.input.pretend(x), exe);
+  const wiggle = async () => { for (let i = 1; i <= 5; i++) { await v.mouse.move(box.x + i * 40, box.y + 120 + Math.random() * 40); await new Promise((r) => setTimeout(r, 60)); } };
+  await wiggle(); await new Promise((r) => setTimeout(r, 900));
+  assert(await v.isHidden('#stuck'), 'aviso de bloqueio sem bloqueio');
+  for (const [exe, says] of [['CredentialUIBroker.exe', /pedindo uma senha/], ['', /tela protegida/], ['Taskmgr.exe', /\(Taskmgr\)/]]) {
+    await front(exe); await wiggle();
+    await until(async () => (await v.isVisible('#stuck')) && says.test(await v.textContent('#stuck')), 'aviso de bloqueio ' + exe, 5000);
+    if (process.env.SHOTS && says.test('(Taskmgr)') === false && exe) await v.screenshot({ path: path.join(process.env.SHOTS, 'bloqueio.png') });
+    await front(null);
+    await until(() => v.isHidden('#stuck'), 'aviso some quando volta', 5000);
+  }
+  ok('se o Windows de lá bloquear mouse e teclado, quem acessa é avisado, e o aviso some quando volta');
+
   // Clicar numa janela do Nearhand segura o processo principal dele. Os comandos têm de passar assim mesmo.
   const jam = a.app.evaluate(() => {
     const from = Date.now();
@@ -190,6 +204,39 @@ run(async () => {
   await v.click('#receive');
   await until(async () => same(path.join(b.dir, 'Downloads', 'foto grande.bin')), 'arquivo recebido');
   ok('arquivo de 9 MB idêntico nos dois sentidos');
+
+  // Arrastado para cima da imagem, cai na pasta que está naquele ponto da tela de casa.
+  const target = path.join(tmp, 'Fotos da praia'); fs.mkdirSync(target);
+  await a.app.evaluate((_e, dirs) => {
+    global.__drops = [];
+    global.__nearhand.fake.place = async (px, py) => { global.__drops.push([px, py]); return px < 0.5 ? dirs[0] : px < 0.7 ? dirs[1] : null; };
+  }, [target, path.join(tmp, 'pasta que sumiu')]);
+  const dropAt = (fx, names) => v.evaluate(([f, list]) => {
+    const el = document.getElementById('video'); const r = el.getBoundingClientRect();
+    const k = Math.min(r.width / el.videoWidth, r.height / el.videoHeight);
+    const w = el.videoWidth * k; const dt = new DataTransfer();
+    for (const n of list) dt.items.add(new File(['conteúdo de ' + n], n));
+    const o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + (r.width - w) / 2 + w * f, clientY: r.top + r.height / 2 };
+    el.dispatchEvent(new DragEvent('dragover', o)); el.dispatchEvent(new DragEvent('drop', o));
+  }, [fx, names]);
+  const reads = (...p) => { try { return fs.readFileSync(path.join(...p), 'utf8'); } catch { return null; } };
+  await dropAt(0.25, ['um.txt', 'dois.txt']);
+  await until(async () => reads(target, 'um.txt') === 'conteúdo de um.txt' && reads(target, 'dois.txt') === 'conteúdo de dois.txt', 'arquivos na pasta');
+  await until(async () => /pasta Fotos da praia/.test(await v.textContent('#toast')), 'aviso com a pasta');
+  const drops = await a.app.evaluate(() => global.__drops);
+  assert.strictEqual(drops.length, 1, 'uma pergunta por gesto');
+  assert(Math.abs(drops[0][0] - 0.25) < 0.01 && Math.abs(drops[0][1] - 0.5) < 0.01, 'ponto: ' + drops[0]);
+  await dropAt(0.25, ['um.txt']);
+  await until(async () => reads(target, 'um (2).txt'), 'nome repetido não apaga o que já existe');
+  await dropAt(0.6, ['sumiu.txt']); await dropAt(0.9, ['sem lugar.txt']);
+  await until(async () => reads(a.dir, 'Downloads', 'sumiu.txt') && reads(a.dir, 'Downloads', 'sem lugar.txt'), 'sem pasta, vai para Downloads');
+  assert(!fs.readdirSync(target).some((n) => n.endsWith('.parcial')), 'sobrou pedaço de arquivo');
+  // A consulta de verdade ao Windows (só leitura) tem de responder também dentro do app instalado.
+  const asked = await a.app.evaluate(async () => { const t = Date.now(); const dir = await global.__nearhand.folderAt(50, 50, 'mesa', { hwnd: '0' }).catch(() => 'erro'); return [dir, Date.now() - t]; });
+  assert(asked[0] !== 'erro' && asked[1] < 3500, 'consulta da pasta: ' + asked);
+  const denied = await v.evaluate(() => window.nearhand.call('file-place', 0.1, 0.1).then(() => 'entrou', () => 'barrado'));
+  assert.strictEqual(denied, 'barrado');
+  ok('arquivo arrastado cai na pasta onde foi solto; sem pasta ali, vai para Downloads');
 
   assert.strictEqual(await b.page.locator('.machine').count(), 1);
   const saved = fs.readFileSync(path.join(b.dir, 'nearhand.json'), 'utf8');

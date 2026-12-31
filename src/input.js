@@ -26,7 +26,7 @@ const MOVE = 0x8001 | 0x4000; // absoluto, na área de trabalho inteira (todos o
 const BUTTONS = [[0x02, 0x04], [0x20, 0x40], [0x08, 0x10], [0x80, 0x100, 1], [0x80, 0x100, 2]];
 const SIZE = 40; // sizeof(INPUT) em 64 bits
 
-function createInput({ dryRun }) {
+function createInput({ dryRun, onSent = () => {} }) {
   const log = [];
   let SendInput = null;
   let metrics = null;
@@ -40,12 +40,16 @@ function createInput({ dryRun }) {
   const keys = new Set();
   const buttons = new Set();
   let area = null; // retângulo do monitor em pixels reais
+  let place = ''; // última posição enviada: repetir a mesma não conta como movimento
 
   function mouse(dx, dy, data, flags) {
     const b = Buffer.alloc(SIZE); // type 0 = INPUT_MOUSE
     b.writeInt32LE(dx, 8); b.writeInt32LE(dy, 12);
     b.writeInt32LE(data, 16); b.writeUInt32LE(flags, 20);
     if (SendInput) inject(b); else log.push({ mouse: [dx, dy, data, flags], at: Date.now() });
+    const to = flags === MOVE ? `${dx},${dy}` : '';
+    if (!to || to !== place) onSent();
+    if (to) place = to;
   }
 
   function key(code, down) {
@@ -57,6 +61,7 @@ function createInput({ dryRun }) {
     b.writeUInt16LE(sc & 0xff, 10);
     b.writeUInt32LE(0x08 | (sc > 0xff ? 0x01 : 0) | (down ? 0 : 0x02), 12);
     if (SendInput) inject(b); else log.push({ key: [code, down] });
+    onSent();
   }
 
   function moveTo(x, y) {

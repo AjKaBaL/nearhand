@@ -3,9 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 const CALLS = ['state', 'set', 'set-turn', 'new-code', 'copy', 'connect', 'open-machine', 'rename-machine',
   'remove-machine', 'screens', 'use-display', 'hosting', 'ask', 'viewer-info', 'viewer-connected',
   'gate-check', 'gate-pin', 'gate-forget', 'remove-trusted', 'device-sign', 'history', 'phone-begin', 'phone-confirm', 'phone-off',
-  'clip-write', 'clip-image', 'file-begin', 'file-write', 'file-end', 'file-abort', 'file-pick', 'file-read', 'file-close'];
+  'clip-write', 'clip-image', 'file-place', 'file-begin', 'file-write', 'file-end', 'file-abort', 'file-pick', 'file-read', 'file-close'];
 const SENDS = ['stop-hosting', 'diag', 'panel', 'pin-refuse', 'denied', 'viewer-ended', 'viewer-close', 'thanks', 'in-use'];
-const EVENTS = ['state', 'clip', 'banner', 'panel', 'pin', 'pin-refused', 'stop-hosting', 'leave', 'hotkey'];
+const EVENTS = ['state', 'clip', 'banner', 'panel', 'pin', 'pin-refused', 'stop-hosting', 'leave', 'hotkey', 'blocked'];
 
 // Mouse e teclado vão direto ao processo deles, mesmo com o processo principal ocupado.
 let inputPort = null;

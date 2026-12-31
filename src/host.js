@@ -14,7 +14,8 @@ const REPEATABLE = ['b', 'w', 'k', 'up'];
 const ORDERED = [...REPEATABLE, 'clip'];
 
 export const fileStore = {
-  begin: (name) => call('file-begin', name),
+  begin: (name, place) => call('file-begin', name, place),
+  place: (x, y) => call('file-place', x, y),
   write: (id, buf) => call('file-write', id, buf),
   end: (id) => call('file-end', id),
   abort: (id) => call('file-abort', id),
@@ -27,6 +28,7 @@ export class Host {
     this.active = null;
     this.code = null;
     on('stop-hosting', () => this.kick());
+    on('blocked', (b) => this.setBlocked(b));
     setInterval(() => this.#watchIdle(), 1000);
     on('pin-refused', (sid) => { const s = this.sessions.get(sid); if (s) this.#refuse(s, 'refused'); });
     on('clip', ({ text, png }) => {
@@ -72,6 +74,9 @@ export class Host {
     if (left <= 0) { if (!s.idle) { s.idle = true; this.kick('idle'); } }
     else if (left <= Math.min(60000, max / 2) && !s.warned) { s.warned = true; this.#tell({ t: 'idle', left: Math.ceil(left / 1000) }); }
   }
+
+  /** O Windows parou de aceitar mouse e teclado (ver blocked.js); null quando volta. */
+  setBlocked(b) { this.blocked = b; this.#tell({ t: 'blocked', ...b }); }
 
   #tell(m) { const c = this.active?.ctl; if (c?.readyState === 'open') c.send(JSON.stringify(m)); }
 
@@ -240,6 +245,7 @@ export class Host {
     await call('use-display', s.screens[s.current].display);
     await call('hosting', s.name, s.sid);
     this.#hello(s);
+    if (this.blocked) this.#tell({ t: 'blocked', ...this.blocked });
     this.onStatus('busy', s.name);
   }
 
